@@ -1,6 +1,6 @@
 # dsh-doorman
 
-> **Work in progress — not ready for use.** / **开发中，暂不可用。**
+> **Development preview (0.4.2).** / **开发预览版（0.4.2）。**
 
 An unofficial, community-built plugin for [DeepSeek Harness (dsh)](https://github.com/deepseek-ai/deepseek-harness)
 that triages sandbox-escalation approval prompts: hard rules, an exact allowlist, and a second-model review,
@@ -19,6 +19,18 @@ what would be added, hit or blocked is logged, but it never allows anything and 
 It loads on dsh 0.2.x (`engines.dsh`: `>=0.2.0-rc.2 <0.3.0-0`) and was checked against the dsh 0.2.0-rc.2,
 0.2.1-rc.1 … rc.5 and 0.2.2-rc.1 … rc.2 sources. On 0.2.2 the `apply_patch` file tool is not
 judged: its escalations reach the user unchanged.
+
+## Install the preview from GitHub / 从 GitHub 安装预览版
+
+In DSH Desktop, open **Plugins → Add plugin** and enter this GitHub spec.
+在 DSH 桌面端打开 **插件 → 添加插件**，填入以下地址。地址固定到已有的 0.4.2 提交。
+
+```text
+github:morning-cml/dsh-doorman#d7391812b1a0f74b7df47ba793487bd4671e5291
+```
+
+The preview defaults to `observe`. See the [release plan](docs/refactor-plan.zh.md#4--版本验收与发布)
+for the new approval card and Qwen4 review. 预览版默认只观察，正式版本按发布计划验收。
 
 Turning auto mode on (both edits go in the profile's `cordis.patch.yml`, which the agent cannot change; restart dsh after):
 

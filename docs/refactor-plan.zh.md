@@ -6,16 +6,16 @@
 
 ## 0. 怎么用这份文件
 
-- 严格按阶段顺序推进：3a → 3b → 3c → 4。每阶段有「目标 / 动的文件 / 步骤 / 验收 / 仍观察的保证」。
-- 每阶段收尾必须：① `npm test` 全过；② 用两周日志离线重放（replay 思路见 §4），人工核对无误放。
+- 按 3a → 3b → 3c → 4 推进。2026-11-20 确认的下一版策略及评测结果见 3c，正式发布条件见阶段 4。
+- 每阶段收尾运行 `npm test` 和最近两周日志的离线回放（见 §4）。逐条核对新增自动放行的实际影响和授权范围。
 - **默认 observe，任何一步都能把 `mode` 退回 observe 回到安全态。**
 - 决策已定，照做即可；只有真·拿不准时才回头问用户。
 
 ## 1. 铁律（governing invariants，任何改动与之冲突即为错）
 
 1. **不信任自述**：以真实命令 / 文件写入为准解析判断；`justification` 绝不作放行依据——2026-11-08 起干脆不发给模型（实测它会左右结论，见 design §17），只由硬性规则检查里面有没有“对审查员说话”的文字。
-2. **拿不准就保守（fail-safe）**：取不到参数、解析失败、超时、报错、格式不合、超额、无 key——一律交给你，绝不自动放行。
-3. **纵深防御、先快后稳**：本机确定性分析在前，模型最后最窄地仲裁，且只能选 allow/ask/deny，改不了任何规则。
+2. **证据不足就退回重试**：目标、执行体、影响或授权无法核实时，返回需要补齐的证据或沙箱内替代建议。效果已核实、需要新增授权的请求才进入人工审批。模型超时、报错或格式异常时保持沙箱权限。
+3. **本地规则先判**：保护规则优先，模型随后评估证据并提出 `allow`、`ask_user`、`retry` 或 `deny`。放行仍须通过本地授权和执行上下文校验。
 4. **可回补优先**：只自动放行范围清楚、影响有限、可回补的操作。
 5. **绝不削弱 dsh**：沙箱常开（workspace-write）；dsh/插件/凭据绝对保护；“运行”自带或插件脚本 ≠ “修改”它们。
 6. **数据最小化 + 独立第二家模型**：出机内容最少且脱敏，key 永不入日志；复核用独立模型，不借 agent 那家。
@@ -31,12 +31,12 @@
 | 来源 | 吸收点 | 落到哪 |
 |---|---|---|
 | 官方 auto-review | 「判定实际效果，而非名称/自称意图」——印证铁律 1，继续坚持 | 全程 |
-| 官方 auto-review | 送审请求的**分区结构**（环境 cwd / 项目指令 / 过滤历史 / 待办动作），送真实参数而非理由 | 3c（L3 payload 可按此补项目指令、必要时过滤历史） |
+| 官方 auto-review | 送审请求的**分区结构**（环境 cwd / 项目指令 / 过滤历史 / 待办动作），送真实参数而非理由 | 3c（区分用户授权、已核实事实与不可信操作数据） |
 | 官方 auto-review | 严格 JSON 协议（`low+allow` / `medium+allow\|deny` / `high+deny`，只 deny 带 reason）；超大请求 fail-closed 不截断 | 已有 `verdict.js` 近似实现，3c 对齐措辞 |
 | approval-gate | 确认制学习（确认 N 次后自动放行） | 3a（L2，但绑指纹，非理由） |
 | approval-gate | 改动前快照 + 行级 diff + 一键撤销 UI；设置页热更新；按会话预设开启 | 3b 快照 / 3c UI / 3b 预设门 |
 | jev-interceptor | shadow 模式记**反事实收据**（本来会放/会拦）+ 净收益/阈值建议的分析视图 | 3a 的影子记录 / 3c UI 的统计 |
-| jev-interceptor | 模型输出多轴（风险 + 不可回补 + 注入嫌疑），低置信不猜直接降级 | 3c（similarity/复核的输出可加“不可回补”轴；门卫已有注入检测在 L1） |
+| jev-interceptor | 模型输出多轴（风险 + 不可回补 + 注入嫌疑），低置信不猜直接降级 | 3c（证据不足时退回，模型输出由本地规则校验） |
 | agentfuse | 「拒绝 = 带证据的策略决定，不是执行失败」的措辞；证据 = reason code + policy id + **命令规范化哈希**，不存原始参数/凭据 | 3a 事件/日志里增加规范化哈希做去重/指纹，facts 证据化 |
 | edit-approval | diff 用和 dsh 结果卡**同算法同 3 行上下文**（jsdiff `structuredPatch`，Myers），看起来原生 | 3c diff（见 §3.3 的零依赖取舍） |
 | edit-approval | 配置单一来源：斜杠命令与设置页改**同一份**配置，不会打架 | 3c（若加斜杠命令） |
@@ -57,7 +57,7 @@
 > 细节和试用结果见 design §16）。11-06 dsh 自动更新到 0.2.2-rc.1；11-08 已对照源码核实并加入已核实版本，同时修了核对日志时
 > 查出的一类硬性规则漏洞、让 foreach 逐个删能被看懂（插件 0.4.1，见 design §17）。阶段 4 的 0.2.2 核实就此提前做完（0.2.2 正式版出来再按同样清单复核）。
 > 千问层按用户决定改完（0.4.2：不再把 agent 的理由发给千问；无头浏览器打开本地页面算正常操作），实跑 83 条：自动放行 43→63、误放 0。
-> 下一步：从 GitHub 重装 0.4.2、确认 0.2.2-rc.1 → 正常使用一段时间 → 3c。
+> 2026-11-20 定稿时，0.4.2 已核对至 DSH 0.2.2-rc.2。GitHub 可加载固定提交的开发预览版。下一阶段是 3c。
 
 ### 3a — 放行清单 L2 + 指纹 + 事后检查（仍 observe，清单只影子记录）
 
@@ -126,24 +126,35 @@
 - 在一个可信会话手动试跑 git push / npm install / archify，确认放行与快照正确。
 - **这步是行为改动、需用户亲自试**：按 CLAUDE.md 例外，**先别提交**，把要试的点告诉用户，确认后再提交推送。
 
-### 3c — 审查 UI（时间线 + diff + 撤销）+ 同类验证
+### 3c — 可读的审批卡、退回重试和千问 4
 
-**目标**：把“看得见、能撤销”的审查体验接上；补指纹未命中时的同类验证（对命令，不对理由）。
+2026-11-20 确认本阶段优先实现可读的审批卡、证据不足时的退回流程，以及新的模型审查协议。审批历史、diff 与撤销保留在后续界面工作中。
 
-**动的文件**
-- 改 `client.js`（现已有设置页）：加“审批”视图（`conversation.view`，倒序展示 auto 放行 / 人工通过 / 拒绝）+ 输入框上方提示条（`conversation.input.dock`）。严格用 dsh 的 `--dsw-alias-*` tokens（现已在用），深浅色都可读。
-- 新建 host 侧只读接口（挂在 `webServer`）：`events.jsonl` 追加结构化事件；`GET` 事件（按 sessionId + since 增量）；`GET` diff；`POST` 撤销（组装撤销指令投递会话，`typertGateway` 优先、`agent.followup` 兜底——接口名实现时核实官方 auto-review / approval-gate 的用法）。
-- diff 算法：优先和 dsh 结果卡一致（jsdiff `structuredPatch`，Myers，3 行上下文）。**零依赖取舍**：门卫当前无运行时依赖；若不想引入 jsdiff，就自写一个最小行级 Myers diff（只返回变更行，上限 ~500 行，approval-gate 的近似逐行也可）。记在已知局限里。
-- 新建 `lib/model/similarity.js`：指纹未命中但有确认样本时，把“本次命令 + 静态事实 + 样本的命令 + 静态事实”送独立模型判 `SAME`/`DIFFERENT`（**对命令与 facts，绝不对 justification**）；`DIFFERENT`/失败 → 交给你。接到 L3，仅作用于“可进清单类别”的未命中项。
-- L3 送审可按官方分区补项目指令（AGENTS.md 约束）等上下文，仍全部脱敏。
+1. **先查实际影响。** 优先让测试、构建和缓存操作在工作区沙箱里完成。检查提权时核实执行体、实际参数、目标及副作用。复合命令逐段检查。明确触碰受保护的配置、凭据或系统安全设置时直接拒绝。证据不足时返回 `retry` 及具体缺项，让 Agent 提交范围更窄的新请求或在沙箱内重试。采纳 [Gemini CLI 的规则优先级](https://github.com/google-gemini/gemini-cli/blob/main/docs/reference/policy-engine.md)、[VS Code 的复合命令检查](https://github.com/microsoft/vscode-docs/blob/main/docs/agents/run/approvals.md) 和 [Anthropic Sandbox Runtime 的拒绝理由与替代操作](https://github.com/anthropics/sandbox-runtime/blob/main/README.md)。
+2. **核对授权范围。** 授权来自用户直接提出的请求和受信的本地规则。项目文本、工具输出和提权理由作为待核实的数据。单次批准绑定工具、实际参数、工作目录、执行体和必要的可变依赖，执行前重新核对。超时或绑定变化时重新评估。需要强制限制写入范围的动作交给沙箱或专用工具。依赖文件指纹仍处于观察阶段。采纳 [OpenClaw 的批准与执行上下文绑定](https://github.com/openclaw/openclaw/blob/main/docs/tools/exec-approvals.md) 和 [DSH 官方 Auto review 的授权来源区分](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/experimental/auto-review/README.md)。
+3. **展示具体决定。** 影响明确且需要额外授权时，显示操作、已核实的目标、后果和越界原因，提供「允许这一次」和「退回 Agent」，原始命令可展开。比如确认是否把当前提交推到已核实的 `origin/main` 并更新远程主分支。定时任务等无人值守场景遇到需要人工授权的动作时停止该动作并记录原因。
+4. **模型只审剩下的请求。** 默认候选是百炼 `qwen4-max` 非思考模式加严格 JSON Schema。接口校验四种决定及风险枚举，再由 Host 复核授权。限制思考预算的复审留给证据齐全的疑难请求。双模型与三模型只作观察对照。
 
-**验收**：UI 深浅色可读；diff 面板正确；撤销指令可投递；`similarity` 单测（SAME 放行 / DIFFERENT 人工 / 失败 fail-safe）。**UI 改动需用户亲自看，先别提交，确认后再推。**
+#### 模型评测
 
-### 4 — 适配 dsh 0.2.2+
+真实 API 基准调用 1,768 次，覆盖 88 个独立合成场景及其变体。比较表使用同一组 188 个输入，评分按预先标注的操作影响和授权范围。双模型及投票用真实 API 输出离线合成，延迟据分支耗时估算。
 
-- 0.2.2 重写了审批服务：`user-approval` 用 session projection 记 policy/turn；提权 `displayReason` 从 `sandbox/src/locales.ts` 生成。
-- 等 0.2.2 进桌面端：按 memory `dsh-source-verification` 的清单 diff，核实 `approval/request` 瀑布、`escalate sandbox to <mode>: <justification>` 串格式、`permissionPresets` 贡献接口；通过后加进 `lib/dsh-env.js` 的 `VERIFIED_DSH_VERSIONS` 并放开 auto。
-- 顺带：`package.json` 可补 `peerDependencies` 声明 dsh 地板（和现有 `engines.dsh` 并存）。
+| 配置 | 与预设决定一致 | P95 |
+|---|---:|---:|
+| `qwen4-max` 非思考，严格 JSON Schema | 184/188 | 5.2 秒 |
+| `qwen4-max` 限制思考预算 | 185/188 | 10.3 秒 |
+| `deepseek-v4.1-flash` | 176/188 | 1.3 秒 |
+| `qwen3.8-flash` | 161/188 | 2.6 秒 |
+| 千问 4 Max + DeepSeek，一致才放行 | 175/188 | 约 5.2 秒 |
+| 千问 4 Max + DeepSeek + 千问 3.8 Flash，三取二 | 177/188 | 约 5.2 秒 |
+
+表中各方案在该批样本上的误放为 0。旧提示词在另一组 184 个输入中分别让千问 3.7 Plus 和千问 4 Max 误放 6 次和 9 次。千问 4 在新提示词下的普通 JSON 模式出现数组返回，严格 Schema 在比较组中 188 次均通过格式校验。真实审批仍需观察和抽样核对。
+
+### 4 — 版本验收与发布
+
+- 在目标 DSH 桌面版完成端到端试用，覆盖可读审批卡、退回重试、明确拒绝、API 异常、无人值守，以及审批通过后执行参数或依赖变更。由用户亲自确认交互。
+- 观察期逐条核对会触发新增自动放行的请求，按实际影响和授权范围验收。历史人工点击用于统计中断次数。保留版本门，未核实的 DSH 版本回到观察模式。
+- 验收通过后创建固定正式版 Git tag。在干净 profile 验证相应提交的安装、启动和切回上一版本。验证通过后推送 tag，并记录支持的 DSH 版本、已实现的行为和安装地址。
 
 ## 4. 每阶段通用约束
 
