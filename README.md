@@ -32,7 +32,7 @@ In DSH Desktop, open **Plugins → Add plugin** and enter this GitHub spec.
 在 DSH 桌面端打开 **插件 → 添加插件**，填入以下地址安装审批卡候选版。
 
 ```text
-github:morning-cml/dsh-doorman#main
+github:morning-cml/dsh-doorman#5b88922a87da2c0b2918cf466d7dfb1c0a96e10f
 ```
 
 To return to the 0.4.3 preview, use the following spec. 如需回退到 0.4.3，请使用以下地址。
