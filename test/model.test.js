@@ -13,7 +13,7 @@ import { readSettings } from '../lib/settings.js'
 import { WS, host } from './helpers.js'
 
 const KEY = 'sk-abcdefghijklmnopqrstuvwx0123456789'
-const settings = readSettings({}).settings
+const settings = readSettings({ approvalFlow: 'legacy', model: 'qwen3.7-plus' }).settings
 
 /** A stand-in for fetch that records requests and answers with `handler`. */
 function fakeFetch(handler) {
@@ -363,6 +363,26 @@ test('review: other OpenAI-compatible endpoints get no DashScope-only fields', a
   const other = readSettings({ baseUrl: 'https://api.openai.example/v1', model: 'gpt-x' }).settings
   await review({ payload: {}, settings: other, getKey: async () => KEY, limiter: createLimiter(), fetchImpl })
   assert.equal('enable_thinking' in fetchImpl.calls[0].body, false)
+})
+
+test('evidence review: Qwen4 uses strict JSON Schema and accepts only consistent decisions', async () => {
+  const current = readSettings({
+    extraBodyJson: '{"thinking_budget":512,"enable_thinking":true,"response_format":{"type":"json_object"}}',
+  }).settings
+  const fetchImpl = ok('retry', 'medium')
+  const result = await review({
+    payload: { host_evidence: { locally_authorized: false } },
+    settings: current, getKey: async () => KEY, limiter: createLimiter(), fetchImpl,
+  })
+  const body = fetchImpl.calls[0].body
+  assert.equal(body.model, 'qwen4-max')
+  assert.equal(body.enable_thinking, false)
+  assert.equal('thinking_budget' in body, false)
+  assert.equal(body.response_format.type, 'json_schema')
+  assert.equal(body.response_format.json_schema.strict, true)
+  assert.deepEqual(body.response_format.json_schema.schema.properties.decision.enum.sort(), ['allow', 'ask_user', 'deny', 'retry'])
+  assert.equal(actionFor(result), 'retry')
+  assert.equal(parseVerdict(verdict('allow', 'medium'), true).ok, false)
 })
 
 test('hard rules win: a deny is decided before any model call', () => {

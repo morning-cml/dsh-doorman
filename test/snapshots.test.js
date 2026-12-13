@@ -145,7 +145,7 @@ function autoRuntime({ snapshots, trigger = 'human', verdict = { status: 'ok', d
   const lines = []
   const runtime = createRuntime({
     host,
-    getSettings: () => ({ ...readSettings({}).settings, mode: 'auto', autoModeConfirmedForVersion: '0.2.1-rc.5' }),
+    getSettings: () => ({ ...readSettings({ approvalFlow: 'legacy' }).settings, mode: 'auto', autoModeConfirmedForVersion: '0.2.1-rc.5' }),
     log: { write: (event, data = {}) => lines.push({ event, ...data }) },
     dshVersion: '0.2.1-rc.5',
     dshVersionVerified: true,

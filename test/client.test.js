@@ -17,6 +17,11 @@ function fakeReact() {
     reset() { index = 0 },
     slots,
     createElement: (type, props, ...children) => ({ type, props: props ?? {}, children: children.flat() }),
+    useRef(initial) {
+      const i = index++
+      slots[i] ??= { current: initial }
+      return slots[i]
+    },
     useState(initial) {
       const i = index++
       if (!(i in slots)) slots[i] = initial
@@ -38,7 +43,7 @@ function load({ formSnapshot, describe = async () => ({ ok: true, value: { DSH_D
   let snapshot = formSnapshot ?? { status: 'ready', value: { baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1', model: 'qwen3.7-plus', timeoutSeconds: 20, maxCallsPerHour: 100 }, revision: 3, writable: true, mode: 'host' }
   const ctx = {
     effect: fn => fn(),
-    locale: { register: () => () => {} },
+    locale: { register: () => () => {}, resolveText: value => value.zh ?? value.en },
     remote: {
       $on: () => () => {},
       credentials: {
@@ -81,6 +86,32 @@ test('the page registers on its own bundle page with the right services', () => 
   assert.deepEqual([...api.inject], ['slots', 'locale', 'remote', 'remote.credentials', 'configForms'])
   assert.equal(options.name, 'plugins.bundle.config')
   assert.equal(options.key, 'dsh-doorman')
+})
+
+test('the review card only claims tagged native approvals and returns the native answer', () => {
+  const { calls, React } = load()
+  const { options, component } = calls.registered.find(slot => slot.options.name === 'conversation.composer')
+  assert.equal(options.select({ pendingInteraction: { kind: 'question' } }), null)
+  const answers = []
+  const approval = {
+    kind: 'approval', key: 'test', answerable: true,
+    answer: async outcome => { answers.push(outcome) },
+  }
+  assert.equal(options.select({ pendingInteraction: approval }), null)
+  const message = { en: 'Git', zh: '推送 Git 提交' }
+  approval.displayReason = { 'x-doorman-review': JSON.stringify({
+    title: message, effect: message, why: message, target: 'example/project · origin/main', original: 'git push origin main',
+  }) }
+  const matched = options.select({ pendingInteraction: approval })
+  const element = component({ matched, t: key => key, ...options.inject() })
+  React.reset()
+  const card = element.type(element.props)
+  assert.equal(find(card, x => x.type === 'details').length, 1)
+  assert.ok(find(card, x => x.type === 'dd').some(x => x.children.includes('example/project · origin/main')))
+  const buttons = find(card, x => x.type === 'button')
+  buttons[0].props.onClick()
+  buttons[1].props.onClick()
+  assert.deepEqual(answers, ['rejected'])
 })
 
 test('the page renders every control and never shows a key value', async () => {

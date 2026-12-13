@@ -50,7 +50,7 @@ const settle = () => new Promise(resolve => setTimeout(resolve, 10))
 
 test('the plugin sits before the approval prompt and records a full round trip', async () => {
   const ctx = fakeContext({ sandboxPolicy: { resolve: () => ({ mode: 'workspace-write', workspaceRoot: workspace }) } })
-  apply(ctx, {})
+  apply(ctx, { approvalFlow: 'legacy' })
   // The UI answerer registers later, without prepend (as dsh's remote bridge does).
   ctx.on('approval/request', async () => 'allowed-once')
   assert.equal(ctx.hooks['approval/request'].length, 2)
@@ -96,7 +96,7 @@ test('auto mode\'s session facts: the permission preset, and whether a person st
   const session = { header: { id: 'sched', cwd: workspace }, get seq() { return events.length }, eventAt: seq => events[seq] }
   const permissionPresets = { current: s => (s === session ? 'doorman' : 'workspace-write'), names: ['read-only', 'workspace-write', 'danger-full-access', 'doorman'] }
   const ctx = fakeContext({ sandboxPolicy: { resolve: () => ({ mode: 'workspace-write', workspaceRoot: workspace }) }, permissionPresets })
-  apply(ctx, { mode: 'auto', autoModeConfirmedForVersion: '0.2.1-rc.5' })
+  apply(ctx, { approvalFlow: 'legacy', mode: 'auto', autoModeConfirmedForVersion: '0.2.1-rc.5' })
   ctx.on('approval/request', async () => 'rejected')
   const agent = { id: 'b', session }
   const ask = async (callId) => {
@@ -179,7 +179,8 @@ test('outside dsh there is no schema library, so no settings schema is exported'
 test('settings: defaults, live references, and invalid values fall back safely', () => {
   const defaults = readSettings(undefined).settings
   assert.equal(defaults.mode, 'observe')
-  assert.equal(defaults.model, 'qwen3.7-plus')
+  assert.equal(defaults.model, 'qwen4-max')
+  assert.equal(defaults.approvalFlow, 'evidence')
   assert.equal(defaults.baseUrl, 'https://dashscope.aliyuncs.com/compatible-mode/v1')
   assert.deepEqual(defaults.extraBody, { enable_thinking: false })
 

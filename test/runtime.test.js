@@ -27,9 +27,9 @@ function deferredReviewer(result = { status: 'ok', decision: 'allow', risk: 'low
   return { impl, calls, release: () => release() }
 }
 
-function makeRuntime({ mode = 'observe', confirmed = '', version = '0.2.0-rc.2', verified = true, session, autoAvailable = false, reviewImpl, readText = () => undefined, getSettings, allowlist, fingerprint, snapshots, onHost = host } = {}) {
+function makeRuntime({ mode = 'observe', confirmed = '', version = '0.2.0-rc.2', verified = true, session, autoAvailable = false, reviewImpl, readText = () => undefined, getSettings, allowlist, fingerprint, snapshots, onHost = host, approvalFlow = 'legacy', evidenceAvailable = false, notifyRetry, now } = {}) {
   const log = memoryLog()
-  const settings = { ...readSettings({}).settings, mode, autoModeConfirmedForVersion: confirmed }
+  const settings = { ...readSettings({ approvalFlow }).settings, mode, autoModeConfirmedForVersion: confirmed }
   const reviewer = reviewImpl ?? (async () => ({ status: 'ok', decision: 'allow', risk: 'low', explanation: 'x' }))
   const runtime = createRuntime({
     host: onHost,
@@ -43,6 +43,9 @@ function makeRuntime({ mode = 'observe', confirmed = '', version = '0.2.0-rc.2',
       : session ?? { sessionId: 's1', sandboxMode: 'workspace-write', workspaceRoot: WS, cwd: WS },
     getKey: async () => 'sk-test-key-0123456789abcdef',
     readText,
+    evidenceAvailable,
+    notifyRetry,
+    now,
     osLabel: 'Windows 11, Windows PowerShell 5.1',
     reviewImpl: reviewer,
     allowlist,
@@ -562,6 +565,125 @@ async function decideAuto(runtime, { callId = 'c1', tool = 'pwsh', args, answer 
 
 const verdict = (decision, risk) => ({ status: 'ok', decision, risk, explanation: 'x', model: 'qwen3.7-plus' })
 const forcePush = { command: 'git push --force origin main', sandbox_permissions: 'danger-full-access', justification: 'push' }
+
+const explicitPush = { ...forcePush, command: 'git push origin main' }
+const gitPath = name => path.win32.join(WS, '.git', name)
+const gitFixture = () => new Map([
+  [gitPath('config'), '[remote "origin"]\n\turl = https://github.com/example/project.git'],
+  [gitPath('HEAD'), 'ref: refs/heads/main\n'],
+  [gitPath('refs/heads/main'), 'a'.repeat(40) + '\n'],
+])
+
+function evidenceRuntime(options = {}) {
+  const files = gitFixture()
+  return {
+    files,
+    ...autoRuntime({ approvalFlow: 'evidence', evidenceAvailable: true, readText: file => files.get(file), ...options }),
+  }
+}
+
+function evidenceRequest(runtime, { args = explicitPush, callId = 'evidence', tool = 'pwsh', signal } = {}) {
+  runtime.onPreExecute({ callId, name: tool, arguments: args, agent })
+  return { agent, toolName: tool, callId, reason: 'escalate sandbox to danger-full-access: ' + args.justification, signal }
+}
+
+test('evidence flow: even a model allow reaches the native one-shot card with a concrete Git target', async () => {
+  const reviewer = countingReviewer(verdict('allow', 'low'))
+  const { runtime, log } = evidenceRuntime({ reviewImpl: reviewer.impl })
+  const request = evidenceRequest(runtime)
+  const outcome = await runtime.onApproval(request, () => {
+    const card = JSON.parse(request.displayReason['x-doorman-review'])
+    assert.equal(card.target, 'github.com/example/project · origin/main')
+    assert.equal(card.original, explicitPush.command)
+    assert.match(card.effect.zh, /aaaaaaaaaaaa/)
+    assert.equal(request.reason, 'escalate sandbox to danger-full-access: push')
+    return 'allowed-once'
+  })
+  assert.equal(outcome, 'allowed-once')
+  assert.equal(request.displayReason, undefined)
+  assert.equal(log.lines.find(l => l.event === 'outcome').decidedBy, 'user')
+  assert.equal(reviewer.calls[0].payload.host_evidence.locally_authorized, false)
+})
+
+test('evidence flow: returns an opaque command without asking or sending it to the model', async () => {
+  const reviewer = countingReviewer(verdict('allow', 'low'))
+  const notices = []
+  const { runtime, log } = evidenceRuntime({ reviewImpl: reviewer.impl, notifyRetry: (_agent, reason) => notices.push(reason) })
+  const request = evidenceRequest(runtime, { args: { ...explicitPush, command: '& $runner $arguments' } })
+  assert.equal(await runtime.onApproval(request, () => { assert.fail('unverified request reached a prompt') }), 'rejected')
+  assert.equal(reviewer.calls.length, 0)
+  assert.match(notices[0], /程序或脚本/)
+  assert.equal(log.lines.find(l => l.event === 'outcome').because, 'evidence-missing')
+})
+
+test('evidence flow: asks the agent to split a commit-and-push chain', async () => {
+  const notices = []
+  const { runtime } = evidenceRuntime({ notifyRetry: (_agent, reason) => notices.push(reason) })
+  const request = evidenceRequest(runtime, { args: { ...explicitPush, command: 'git add README.md; git commit -m "update docs"; git push origin main 2>&1 | Select-Object -Last 5' } })
+  assert.equal(await runtime.onApproval(request, () => { assert.fail('compound push reached an approval') }), 'rejected')
+  assert.match(notices[0], /单独申请一次推送/)
+  const next = evidenceRequest(runtime, { callId: 'split' })
+  assert.equal(await runtime.onApproval(next, () => {
+    assert.match(next.displayReason.zh, /origin\/main/)
+    return 'allowed-once'
+  }), 'allowed-once')
+})
+
+test('evidence flow: invalidates approval if a Git ref or current permission changes', async () => {
+  const session = { ...DOORMAN }
+  for (const change of ['ref', 'permission']) {
+    const { runtime, files, log } = evidenceRuntime({ session })
+    const request = evidenceRequest(runtime)
+    assert.equal(await runtime.onApproval(request, () => {
+      if (change === 'ref') files.set(gitPath('refs/heads/main'), 'b'.repeat(40))
+      else session.preset = 'workspace-write'
+      return 'allowed-once'
+    }), 'rejected', change)
+    assert.equal(log.lines.find(l => l.event === 'outcome').because, 'evidence-changed')
+  }
+})
+
+test('evidence flow: a user can return a known request even if the model is unavailable', async () => {
+  const notices = []
+  const { runtime } = evidenceRuntime({ reviewImpl: async () => ({ status: 'error', kind: 'timeout' }), notifyRetry: (_agent, reason) => notices.push(reason) })
+  const request = evidenceRequest(runtime)
+  const outcome = await runtime.onApproval(request, () => {
+    assert.match(request.displayReason.zh, /origin\/main/)
+    return 'rejected'
+  })
+  assert.equal(outcome, 'rejected')
+  assert.match(notices[0], /用户退回/)
+})
+
+test('evidence flow: cancels a withdrawn native approval and does not ask on a scheduled turn', async () => {
+  const controller = new AbortController()
+  const { runtime } = evidenceRuntime()
+  assert.equal(await runtime.onApproval(evidenceRequest(runtime, { signal: controller.signal }), () => {
+    controller.abort()
+    return 'allowed-once'
+  }), 'cancelled')
+  const scheduled = evidenceRuntime({ session: { ...DOORMAN, trigger: 'schedule' } })
+  assert.equal(await scheduled.runtime.onApproval(evidenceRequest(scheduled.runtime), () => { assert.fail('unattended approval') }), 'rejected')
+})
+
+test('evidence flow: describes the native file target and rejects an expired approval', async () => {
+  let now = 0
+  const { runtime, log } = evidenceRuntime({ now: () => now })
+  const target = 'C:\\Users\\alice\\Desktop\\out\\new.txt'
+  const request = evidenceRequest(runtime, {
+    tool: 'write',
+    args: { file_path: target, content: 'example', sandbox_permissions: 'danger-full-access', justification: 'export' },
+  })
+  assert.equal(await runtime.onApproval(request, () => {
+    const card = JSON.parse(request.displayReason['x-doorman-review'])
+    assert.equal(card.target, target)
+    assert.equal(card.title.zh, '创建文件')
+    assert.equal(card.original, undefined)
+    now = 16 * 60_000
+    return 'allowed-once'
+  }), 'rejected')
+  assert.equal(log.lines.find(l => l.event === 'outcome').because, 'evidence-changed')
+})
 
 test('auto: a model allow is allowed once by the plugin itself — the user is not asked', async () => {
   const reviewer = countingReviewer(verdict('allow', 'low'))

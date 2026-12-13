@@ -11,7 +11,7 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react')
     const h = React.createElement
-    const { useState, useSyncExternalStore } = React
+    const { useRef, useState, useSyncExternalStore } = React
 
     const NS = 'dshDoorman'
     const ENTRY = 'dsh-doorman'
@@ -20,8 +20,8 @@ window.__ModuleLoader__.load({
       { id: 'dashscope-cn', url: 'https://dashscope.aliyuncs.com/compatible-mode/v1' },
       { id: 'dashscope-intl', url: 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1' },
     ]
-    const MODEL_SUGGESTIONS = ['qwen3.7-plus', 'qwen-plus', 'qwen3.8-flash', 'qwen3.8-max']
-    const DEFAULTS = { baseUrl: PRESETS[0].url, model: 'qwen3.7-plus', timeoutSeconds: 20, maxCallsPerHour: 100 }
+    const MODEL_SUGGESTIONS = ['qwen4-max', 'qwen3.7-plus', 'qwen3.8-flash', 'qwen3.8-max']
+    const DEFAULTS = { baseUrl: PRESETS[0].url, model: 'qwen4-max', timeoutSeconds: 20, maxCallsPerHour: 100 }
 
     const zh = {
       summary: '提权审批分流：硬性规则 + 千问审查',
@@ -33,7 +33,12 @@ window.__ModuleLoader__.load({
       presetCustom: '自定义地址',
       customUrl: '自定义接口地址',
       model: '模型',
-      modelHint: '推荐 qwen3.7-plus（每次审查约 0.5 分钱）。也可以填 qwen-plus（更省钱）或 qwen3.8-max（更强）。',
+      modelHint: '推荐 qwen4-max。门卫用非思考模式和严格 JSON Schema 读取结论。',
+      approvalTarget: '影响目标',
+      approvalRaw: '查看原始命令',
+      approvalReturn: '退回 Agent',
+      approvalAllow: '允许这一次',
+      approvalError: '提交审批失败。若请求仍在等待，可以重试。',
       key: 'API key',
       keyHint: 'key 由 dsh 保存在它自己的凭据文件里，名字是 DSH_DOORMAN_API_KEY。页面和日志都不会显示它；保存后输入框会清空。',
       keyLoading: '读取中…',
@@ -74,7 +79,12 @@ window.__ModuleLoader__.load({
       presetCustom: 'Custom address',
       customUrl: 'Custom endpoint',
       model: 'Model',
-      modelHint: 'Recommended: qwen3.7-plus. qwen-plus is cheaper, qwen3.8-max is stronger.',
+      modelHint: 'Recommended: qwen4-max. Doorman uses non-thinking mode and a strict JSON Schema.',
+      approvalTarget: 'Target',
+      approvalRaw: 'Show original command',
+      approvalReturn: 'Send back to Agent',
+      approvalAllow: 'Allow once',
+      approvalError: 'Could not submit the decision. Try again if the request is still pending.',
       key: 'API key',
       keyHint: 'Stored by dsh in its own credentials file as DSH_DOORMAN_API_KEY. Never shown on this page or in logs; the field clears after saving.',
       keyLoading: 'Loading…',
@@ -134,6 +144,14 @@ window.__ModuleLoader__.load({
 .dd-summary { cursor: pointer; font-size: 13px; color: var(--dsw-alias-label-secondary); }
 .dd-footer { display: flex; align-items: center; gap: 12px; padding-top: 16px; flex-wrap: wrap; }
 .dd-footer > p { flex: 1; min-width: 0; }
+.dd-approval { display: grid; gap: 12px; padding: 14px 16px; border: 1px solid var(--dsw-alias-border-l3); border-radius: var(--dsw-radius-md); background: var(--dsw-alias-bg-layer-3); color: var(--dsw-alias-label-primary); font-size: 13px; line-height: 1.55; }
+.dd-approval h3, .dd-approval p, .dd-approval dl, .dd-approval dd { margin: 0; }
+.dd-approval h3 { font-size: 15px; font-weight: 650; }
+.dd-approval dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px; }
+.dd-approval dt { color: var(--dsw-alias-label-secondary); }
+.dd-approval dd, .dd-approval pre { overflow-wrap: anywhere; }
+.dd-approval pre { margin: 8px 0 0; max-height: 180px; overflow: auto; white-space: pre-wrap; font-size: 12px; }
+.dd-approval-actions { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
 `
 
     /** Key status over dsh's credentials service; the value itself is never read. */
@@ -383,6 +401,56 @@ window.__ModuleLoader__.load({
           h('button', { type: 'button', className: 'dd-button', 'data-primary': 'true', disabled: !writable || !valid || !dirty || saving, onClick: () => { void save() } }, saving ? t('saving') : t('save'))))
     }
 
+    function selectApproval({ pendingInteraction }) {
+      if (pendingInteraction?.kind !== 'approval' || typeof pendingInteraction.answer !== 'function') return null
+      const raw = pendingInteraction.displayReason?.['x-doorman-review']
+      if (typeof raw !== 'string' || raw.length > 16000) return null
+      try {
+        const card = JSON.parse(raw)
+        if (typeof card?.target !== 'string' || ![card.title, card.effect, card.why].every(item => typeof item?.en === 'string' && typeof item?.zh === 'string')) return null
+        return { approval: pendingInteraction, card }
+      } catch {
+        return null
+      }
+    }
+
+    function ApprovalCard(props) {
+      return h(ApprovalActions, { ...props, key: props.matched.approval.key })
+    }
+
+    function ApprovalActions({ matched: { approval, card }, t, resolveText }) {
+      const waiting = useRef(false)
+      const [pending, setPending] = useState(false)
+      const [error, setError] = useState(false)
+      const disabled = pending || !approval.answerable
+      async function answer(outcome) {
+        if (waiting.current || !approval.answerable) return
+        waiting.current = true
+        setPending(true)
+        setError(false)
+        try {
+          await approval.answer(outcome)
+        } catch {
+          waiting.current = false
+          setPending(false)
+          setError(approval.answerable)
+        }
+      }
+
+      return h('section', { className: 'dd-approval', 'aria-label': resolveText(card.title), 'aria-busy': pending },
+        h('style', null, STYLE),
+        h('h3', null, resolveText(card.title)),
+        h('dl', null, h('dt', null, t('approvalTarget')), h('dd', null, card.target)),
+        h('p', null, resolveText(card.effect)),
+        h('p', { className: 'dd-hint' }, resolveText(card.why)),
+        typeof card.original === 'string' && card.original !== ''
+          ? h('details', { className: 'dd-details' }, h('summary', { className: 'dd-summary' }, t('approvalRaw')), h('pre', null, h('code', null, card.original))) : null,
+        error ? h('p', { className: 'dd-error', role: 'alert' }, t('approvalError')) : null,
+        h('div', { className: 'dd-approval-actions' },
+          h('button', { className: 'dd-button', type: 'button', disabled, onClick: () => { void answer('rejected') } }, t('approvalReturn')),
+          h('button', { className: 'dd-button', type: 'button', disabled, onClick: () => { void answer('allowed-once') } }, t('approvalAllow'))))
+    }
+
     return {
       inject: ['slots', 'locale', 'remote', 'remote.credentials', 'configForms'],
       apply(ctx) {
@@ -403,6 +471,13 @@ window.__ModuleLoader__.load({
         ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register({
           name: 'plugins.bundle.config', key: 'dsh-doorman', locale: NS, inject: () => face,
         }, DoormanSettings))
+        ctx.slots.inject('conversation.composer', () => ctx.slots.register({
+          name: 'conversation.composer',
+          priority: -10,
+          select: selectApproval,
+          locale: NS,
+          inject: () => ({ resolveText: text => ctx.locale.resolveText(text) }),
+        }, ApprovalCard))
       },
     }
   },

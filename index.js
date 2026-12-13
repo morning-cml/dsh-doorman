@@ -1,16 +1,12 @@
 /**
  * dsh-doorman — triage of sandbox-escalation approval prompts.
  *
- * This build (stage 3b) runs the hard rules, the allowlist and the model
+ * The plugin runs the hard rules, the shadow allowlist, and the model
  * review. Observe mode (the default) sends every request to the user and logs
- * what the plugin would have done next to what the user chose. Auto mode acts
- * only on a verified, user-confirmed dsh version and only in sessions whose
- * permission preset is the plugin's ("doorman"): it rejects what the hard rules
- * or the model deny, allows once what the model allows (after a snapshot), and
- * sends the rest to the user. The allowlist only shadows: what it would add,
- * hit or block is logged and kept in memory, and allowlist.json is never written.
- * Nothing here may break dsh: every step is guarded, and if anything is
- * missing the plugin simply forwards approvals unchanged.
+ * what the plugin would have done next to what the user chose. Auto mode
+ * requires a verified, user-confirmed dsh version and the doorman session preset.
+ * The evidence flow returns uncertain requests to the agent and requires a native
+ * one-shot decision for a documented target. The allowlist only shadows.
  */
 
 import { createHash } from 'node:crypto'
@@ -37,6 +33,13 @@ try {
   schemastery = (await import('@deepseek-ai/schemastery')).default
 } catch {
   schemastery = undefined
+}
+let createUserMessage
+try {
+  const llm = await import('@deepseek-ai/dsh-llm')
+  createUserMessage = llm.createUserMessage
+} catch {
+  createUserMessage = undefined
 }
 export const Config = (() => {
   try {
@@ -68,15 +71,28 @@ function safeEnv(env) {
 }
 
 /** Read a text file (up to READ_LIMIT bytes); undefined when it is not a readable file. */
-function readText(file) {
+function readText(file, complete = false) {
   let fd
   try {
-    const st = fs.statSync(file)
-    if (!st.isFile()) return undefined
+    const st = complete ? fs.lstatSync(file) : fs.statSync(file)
+    if (!st.isFile() || (complete && st.size > READ_LIMIT)) return undefined
     fd = fs.openSync(file, 'r')
-    const buffer = Buffer.alloc(Math.min(st.size, READ_LIMIT))
-    const length = fs.readSync(fd, buffer, 0, buffer.length, 0)
-    return buffer.subarray(0, length).toString('utf8').replace(/^\uFEFF/, '')
+    const buffer = Buffer.alloc(Math.min(st.size, READ_LIMIT) + (complete ? 1 : 0))
+    let length = 0
+    while (length < buffer.length) {
+      const count = fs.readSync(fd, buffer, length, buffer.length - length, length)
+      if (count === 0) break
+      length += count
+    }
+    if (complete) {
+      const current = fs.lstatSync(file)
+      const opened = fs.fstatSync(fd)
+      if (length !== st.size || current.ino !== st.ino || opened.ino !== st.ino ||
+          current.dev !== st.dev || opened.dev !== st.dev ||
+          current.size !== st.size || current.mtimeMs !== st.mtimeMs || !current.isFile()) return undefined
+    }
+    const text = buffer.subarray(0, length).toString('utf8').replace(/^\uFEFF/, '')
+    return complete && /[\u0000\uFFFD]/.test(text) ? undefined : text
   } catch {
     return undefined
   } finally {
@@ -84,6 +100,20 @@ function readText(file) {
       try { fs.closeSync(fd) } catch { /* ignore */ }
     }
   }
+}
+
+function notifyRetry(agent, reason) {
+  if (typeof createUserMessage !== 'function' || typeof agent?.inject !== 'function') {
+    throw new Error('DSH Agent retry notice is unavailable')
+  }
+  agent.inject(createUserMessage({
+    source: { kind: 'plugin:dsh-doorman' },
+    content: [{
+      type: 'text',
+      text: '门卫退回了本次提权，命令没有执行。' + reason +
+        '请保持工作区沙箱，优先改用沙箱内的方式。若任务仍需要额外授权，先核实目标和影响，再提交范围更窄的新请求。请勿原样重复申请。',
+    }],
+  }))
 }
 
 /** A short description of the OS and shell, for the reviewer. */
@@ -242,6 +272,9 @@ export function apply(ctx, config) {
       sessionInfo: agent => sessionInfo(ctx, agent),
       getKey,
       readText,
+      readEvidenceText: file => readText(file, true),
+      evidenceAvailable: dshVersion === '0.2.2-rc.2' || dshVersion === '0.3.0-rc.1',
+      notifyRetry,
       osLabel: osLabel(),
       allowlist,
       fingerprint: input => fingerprintOf({ ...input, host, hashFile: hashFileSync, readText }),
