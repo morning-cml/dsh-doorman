@@ -117,12 +117,13 @@ function sessionInfo(ctx, agent) {
     cwd = undefined
   }
   return {
-    sessionId: session.header?.id,
+    sessionId: session.id ?? session.header?.id,
     sandboxMode: policy?.mode,
     workspaceRoot: policy?.workspaceRoot,
     // dsh 0.2.2+: directories the sandbox lets the agent write besides the workspace.
     extraWritableRoots: Array.isArray(policy?.additionalWritableRoots) ? policy.additionalWritableRoots.filter(r => typeof r === 'string') : [],
-    cwd: typeof cwd === 'string' ? cwd : (session.header?.cwd ?? policy?.workspaceRoot),
+    // A worktree switch moves the live sandbox boundary, not the original header.
+    cwd: typeof cwd === 'string' ? cwd : (policy?.workspaceRoot ?? session.header?.cwd),
     ...permissionPreset(ctx, session),
     origin: typeof session.header?.origin === 'string' ? session.header.origin : undefined,
     trigger: turnTrigger(session),
@@ -170,7 +171,7 @@ function turnTrigger(session) {
       if (event?.type === 'turn/start') return scheduled ? 'schedule' : 'other'
       if (event?.type !== 'user/message') continue
       const source = event.data?.source
-      if (source?.kind === 'user' && typeof source.rpcId === 'string') return 'human'
+      if ((source?.kind === 'user' || source?.kind === 'retry') && typeof source.rpcId === 'string') return 'human'
       if (source?.kind === 'schedule') scheduled = true
     }
   } catch {
@@ -276,6 +277,9 @@ export function apply(ctx, config) {
       install: installFacts(packageDir),
     })
     reportProblems('startup')
+    // This setting is non-volatile. A disabled plugin need not retain tool
+    // arguments, subscribe to event streams, or schedule a connection check.
+    if (current.effective === 'off') return
 
     ctx.on('tools/pre-execute', (exec, next) => {
       try {

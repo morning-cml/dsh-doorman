@@ -312,6 +312,35 @@ test('review: no key, budget spent or model switched off means no call and "ask"
   for (const r of [noKey, off]) assert.equal(actionFor(r), 'ask')
 })
 
+test('review: cancellation before or during key resolution costs no model budget', async () => {
+  for (const early of [true, false]) {
+    const controller = new AbortController()
+    if (early) controller.abort()
+    let reads = 0
+    const getKey = async () => { reads++; controller.abort(); return KEY }
+    const limiter = createLimiter()
+    const fetchImpl = ok('allow', 'low')
+    const result = await review({ payload: {}, settings, getKey, limiter, fetchImpl, signal: controller.signal })
+    assert.equal(result.kind, 'aborted')
+    assert.equal(reads, early ? 0 : 1)
+    assert.equal(fetchImpl.calls.length, 0)
+    assert.equal(limiter.used(), 0)
+  }
+})
+
+test('review: simultaneous requests respect the last slot, exhausted calls skip credentials', async () => {
+  const limiter = createLimiter()
+  const fetchImpl = ok('allow', 'low')
+  let reads = 0
+  const getKey = async () => { reads++; return KEY }
+  const run = () => review({ payload: {}, settings: { ...settings, maxCallsPerHour: 1 }, getKey, limiter, fetchImpl })
+  const results = await Promise.all([run(), run()])
+  assert.deepEqual(results.map(r => r.status).sort(), ['ok', 'rate-limited'])
+  assert.equal((await run()).status, 'rate-limited')
+  assert.equal(reads, 2)
+  assert.equal(fetchImpl.calls.length, 1)
+})
+
 test('review: malformed answers, errors and timeouts mean "ask"', async () => {
   const run = fetchImpl => review({ payload: {}, settings: { ...settings, timeoutSeconds: 5 }, getKey: async () => KEY, limiter: createLimiter(), fetchImpl })
   const cases = [

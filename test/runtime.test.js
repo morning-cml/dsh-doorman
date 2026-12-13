@@ -39,7 +39,8 @@ function makeRuntime({ mode = 'observe', confirmed = '', version = '0.2.0-rc.2',
     dshVersionVerified: verified,
     autoAvailable,
     snapshots,
-    sessionInfo: () => session ?? { sessionId: 's1', sandboxMode: 'workspace-write', workspaceRoot: WS, cwd: WS },
+    sessionInfo: actor => typeof session === 'function' ? session(actor)
+      : session ?? { sessionId: 's1', sandboxMode: 'workspace-write', workspaceRoot: WS, cwd: WS },
     getKey: async () => 'sk-test-key-0123456789abcdef',
     readText,
     osLabel: 'Windows 11, Windows PowerShell 5.1',
@@ -219,7 +220,7 @@ test('the previous failed attempt is attached, even without dsh\'s sandbox marke
   const { runtime, log } = makeRuntime({ reviewImpl: reviewer.impl })
   const first = { command: 'Set-Content C:\\Users\\alice\\Desktop\\out\\a.txt hi' }
   runtime.onPreExecute({ callId: 'f1', name: 'pwsh', arguments: first, agent })
-  runtime.onResult({ callId: 'f1' }, {
+  runtime.onResult({ agent, callId: 'f1' }, {
     isError: false,
     content: [{ type: 'text', text: 'Set-Content : 对路径“C:\\Users\\alice\\Desktop\\out\\a.txt”的访问被拒绝。\n[exit code: 1]' }],
     value: { kind: 'foreground', exitCode: 1, timedOut: false, aborted: false, signal: null, stdout: { text: '' }, stderr: { text: 'Set-Content : 对路径“C:\\Users\\alice\\Desktop\\out\\a.txt”的访问被拒绝。' } },
@@ -239,7 +240,7 @@ test('a refusal the command caught itself (exit 0) still counts as the previous 
   const { runtime, log } = makeRuntime({ reviewImpl: reviewer.impl })
   const target = 'C:\\Users\\alice\\Desktop\\out\\old.txt'
   runtime.onPreExecute({ callId: 'g1', name: 'pwsh', arguments: { command: `try { Remove-Item -LiteralPath '${target}' -Force -ErrorAction Stop } catch { "RESULT : FAILED - $($_.Exception.Message)" }` }, agent })
-  runtime.onResult({ callId: 'g1' }, foreground(0, `RESULT : FAILED - 对路径“${target}”的访问被拒绝。`))
+  runtime.onResult({ agent, callId: 'g1' }, foreground(0, `RESULT : FAILED - 对路径“${target}”的访问被拒绝。`))
   await escalate(runtime, { callId: 'g2', args: { command: `Remove-Item -LiteralPath '${target}' -Force`, sandbox_permissions: 'danger-full-access', justification: 'delete one file' } })
   const request = log.lines.find(l => l.event === 'request')
   assert.equal(request.previousFailure.sameCommand, false)
@@ -251,7 +252,7 @@ test('an unrelated earlier failure is not attached as context', async () => {
   const reviewer = deferredReviewer()
   const { runtime, log } = makeRuntime({ reviewImpl: reviewer.impl })
   runtime.onPreExecute({ callId: 'u1', name: 'pwsh', arguments: { command: "Set-Content 'C:\\Users\\alice\\Desktop\\out\\other.txt' x" }, agent })
-  runtime.onResult({ callId: 'u1' }, foreground(1, '', "Set-Content : Access to the path 'C:\\Users\\alice\\Desktop\\out\\other.txt' is denied."))
+  runtime.onResult({ agent, callId: 'u1' }, foreground(1, '', "Set-Content : Access to the path 'C:\\Users\\alice\\Desktop\\out\\other.txt' is denied."))
   await escalate(runtime, { callId: 'u2', args: { command: "Set-Content 'D:\\data\\new.txt' y", sandbox_permissions: 'danger-full-access', justification: 'write data' } })
   const request = log.lines.find(l => l.event === 'request')
   assert.equal(request.previousFailure, undefined)
@@ -261,14 +262,14 @@ test('an unrelated earlier failure is not attached as context', async () => {
 test('the result of an escalated call is logged against its request', async () => {
   const { runtime, log } = makeRuntime()
   await escalate(runtime, { callId: 'r1', args: harmless })
-  runtime.onResult({ callId: 'r1' }, { isError: false, content: [], value: { kind: 'foreground', exitCode: 0, timedOut: false, aborted: false, signal: null, stdout: { text: 'added 1 package' }, stderr: { text: '' } } })
+  runtime.onResult({ agent, callId: 'r1' }, { isError: false, content: [], value: { kind: 'foreground', exitCode: 0, timedOut: false, aborted: false, signal: null, stdout: { text: 'added 1 package' }, stderr: { text: '' } } })
   const request = log.lines.find(l => l.event === 'request')
   const result = log.lines.find(l => l.event === 'result')
   assert.equal(result.id, request.id)
   assert.equal(result.exitCode, 0)
 
   await escalate(runtime, { callId: 'r2', args: harmless, answer: 'rejected' })
-  runtime.onResult({ callId: 'r2' }, { isError: true, error: { code: 'SANDBOX_ESCALATION_REJECTED', message: 'escalation rejected' }, content: [] })
+  runtime.onResult({ agent, callId: 'r2' }, { isError: true, error: { code: 'SANDBOX_ESCALATION_REJECTED', message: 'escalation rejected' }, content: [] })
   const failure = log.lines.find(l => l.event === 'result' && l.callId === 'r2')
   assert.deepEqual([failure.isError, failure.errorCode, failure.exitCode], [true, 'SANDBOX_ESCALATION_REJECTED', undefined])
 })
@@ -276,9 +277,9 @@ test('the result of an escalated call is logged against its request', async () =
 test('the result says where the command really ran (dsh 0.2.1+) and whether the rules assumed the same place', async () => {
   const { runtime, log } = makeRuntime()
   await escalate(runtime, { callId: 'w1', args: harmless })
-  runtime.onResult({ callId: 'w1' }, { isError: false, content: [], value: { kind: 'foreground', cwd: WS.toUpperCase(), exitCode: 0, timedOut: false, aborted: false, signal: null, stdout: { text: '' }, stderr: { text: '' } } })
+  runtime.onResult({ agent, callId: 'w1' }, { isError: false, content: [], value: { kind: 'foreground', cwd: WS.toUpperCase(), exitCode: 0, timedOut: false, aborted: false, signal: null, stdout: { text: '' }, stderr: { text: '' } } })
   await escalate(runtime, { callId: 'w2', args: { ...harmless, workdir: 'scripts' } })
-  runtime.onResult({ callId: 'w2' }, { isError: false, content: [], value: { kind: 'foreground', cwd: WS, exitCode: 0, timedOut: false, aborted: false, signal: null, stdout: { text: '' }, stderr: { text: '' } } })
+  runtime.onResult({ agent, callId: 'w2' }, { isError: false, content: [], value: { kind: 'foreground', cwd: WS, exitCode: 0, timedOut: false, aborted: false, signal: null, stdout: { text: '' }, stderr: { text: '' } } })
   const [first, second] = log.lines.filter(l => l.event === 'result')
   assert.equal(first.ranIn, WS.toUpperCase())
   assert.equal(first.workdirMatches, true)
@@ -288,9 +289,9 @@ test('the result says where the command really ran (dsh 0.2.1+) and whether the 
 test('a command that went to the background is logged with its job and no exit code', async () => {
   const { runtime, log } = makeRuntime()
   await escalate(runtime, { callId: 'b1', args: harmless })
-  runtime.onResult({ callId: 'b1' }, { isError: false, content: [{ type: 'text', text: 'started background job pwsh-47' }], value: { kind: 'background', jobId: 'pwsh-47', cwd: WS } })
+  runtime.onResult({ agent, callId: 'b1' }, { isError: false, content: [{ type: 'text', text: 'started background job pwsh-47' }], value: { kind: 'background', jobId: 'pwsh-47', cwd: WS } })
   await escalate(runtime, { callId: 'b2', args: harmless })
-  runtime.onResult({ callId: 'b2' }, { isError: false, content: [{ type: 'text', text: 'still running' }], value: { kind: 'promoted', jobId: 'pwsh-48', cwd: WS, timeoutMs: 120000, output: 'still running' } })
+  runtime.onResult({ agent, callId: 'b2' }, { isError: false, content: [{ type: 'text', text: 'still running' }], value: { kind: 'promoted', jobId: 'pwsh-48', cwd: WS, timeoutMs: 120000, output: 'still running' } })
   const [background, promoted] = log.lines.filter(l => l.event === 'result')
   assert.deepEqual([background.kind, background.jobId, background.exitCode], ['background', 'pwsh-47', undefined])
   assert.deepEqual([promoted.kind, promoted.jobId], ['promoted', 'pwsh-48'])
@@ -389,7 +390,7 @@ test('allowlist (shadow): a clean, model-approved command would be added; the sa
   const { runtime, log, file } = withAllowlist({ reviewImpl: reviewer.impl })
   await escalate(runtime, { callId: 'a1', args: harmless })
   await settle()
-  runtime.onResult({ callId: 'a1' }, clean('added 1 package'))
+  runtime.onResult({ agent, callId: 'a1' }, clean('added 1 package'))
   const first = log.lines.find(l => l.event === 'request')
   assert.equal(first.layer, 'model')
   assert.equal(first.allowlist.lookup, 'miss')
@@ -411,7 +412,7 @@ test('allowlist (shadow): a clean, model-approved command would be added; the sa
   assert.equal(second.allowlist.entryId, added.entryId)
   assert.equal(second.sentToModel.command, 'npm install')
   assert.equal(reviewer.calls.length, 2)
-  runtime.onResult({ callId: 'a2' }, clean())
+  runtime.onResult({ agent, callId: 'a2' }, clean())
   assert.equal(log.lines.some(l => l.event === 'allowlist-would-remove'), false)
   // A hit is not added again.
   assert.equal(log.lines.filter(l => l.event === 'allowlist-would-add').length, 1)
@@ -425,7 +426,7 @@ test('allowlist (shadow): the decision waits for both the verdict and the result
   const reviewer = deferredReviewer({ status: 'ok', decision: 'allow', risk: 'low', explanation: 'x' })
   const { runtime, log } = withAllowlist({ reviewImpl: reviewer.impl })
   await escalate(runtime, { callId: 'o1', args: harmless })
-  runtime.onResult({ callId: 'o1' }, clean())
+  runtime.onResult({ agent, callId: 'o1' }, clean())
   await settle()
   assert.equal(log.lines.some(l => l.event === 'allowlist-would-add'), false)
   reviewer.release()
@@ -450,7 +451,7 @@ test('allowlist (shadow): nothing is added without a low-risk allow, a clean fin
     const { runtime, log } = withAllowlist({ reviewImpl: async () => c.verdict ?? { status: 'ok', decision: 'allow', risk: 'low', explanation: 'x' } })
     await escalate(runtime, { callId: 'n1', args: c.args ?? harmless, answer: c.answer ?? 'allowed-once' })
     await settle()
-    runtime.onResult({ callId: 'n1' }, c.result ?? clean())
+    runtime.onResult({ agent, callId: 'n1' }, c.result ?? clean())
     await settle()
     assert.equal(log.lines.some(l => l.event === 'allowlist-would-add'), false, c.name)
     assert.equal(log.lines.some(l => l.event === 'error'), false, c.name)
@@ -468,7 +469,7 @@ test('allowlist (shadow): a command that created something outside the workspace
   assert.equal(request.layer, 'model')
   assert.equal(request.allowlist.eligible, true)
   created.add(target.toLowerCase())
-  runtime.onResult({ callId: 'x1' }, clean())
+  runtime.onResult({ agent, callId: 'x1' }, clean())
   assert.equal(log.lines.some(l => l.event === 'allowlist-would-add'), false)
 })
 
@@ -484,9 +485,9 @@ test('allowlist (shadow): a listed command that misbehaves or is turned down wou
     const { runtime, log } = withAllowlist({ reviewImpl: reviewer.impl })
     await escalate(runtime, { callId: 'b1', args: harmless })
     await settle()
-    runtime.onResult({ callId: 'b1' }, clean())
+    runtime.onResult({ agent, callId: 'b1' }, clean())
     await escalate(runtime, { callId: 'b2', args: harmless, answer })
-    runtime.onResult({ callId: 'b2' }, result)
+    runtime.onResult({ agent, callId: 'b2' }, result)
     const removed = log.lines.find(l => l.event === 'allowlist-would-remove')
     assert.ok(removed, name)
     assert.equal(removed.block, true)
@@ -638,6 +639,7 @@ test('auto: only in a session whose permission preset is the plugin\'s — elsew
   for (const [name, session, note] of [
     ['another preset', { ...DOORMAN, preset: 'workspace-write' }, /不是“doorman”/],
     ['preset unknown', { ...DOORMAN, preset: undefined }, /读不到本会话的权限预设/],
+    ['removed preset', { ...DOORMAN, presetConfigured: false }, /权限预设里还没有“doorman”/],
     ['preset not configured', { ...DOORMAN, preset: 'workspace-write', presetConfigured: false }, /权限预设里还没有“doorman”/],
   ]) {
     const reviewer = deferredReviewer(verdict('deny', 'high'))
@@ -685,6 +687,103 @@ test('auto: a request withdrawn while the model is reviewing is cancelled, never
   assert.equal(log.lines.find(l => l.event === 'outcome').because, 'request-cancelled')
 })
 
+test('0.3: remote hosts, program calls and apply_patch stay with dsh, even with local-looking input', async () => {
+  const reviewer = countingReviewer(verdict('allow', 'low'))
+  const { runtime, log } = autoRuntime({ reviewImpl: reviewer.impl })
+  const host = { name: 'builder', cwd: WS }
+  for (const [callId, name, target] of [
+    ['remote', 'bash', { host }], ['remote-file', 'write', { host }],
+    ['nested', 'pwsh', { parent: { token: Symbol(), host: undefined } }],
+    ['patch', 'apply_patch', {}],
+  ]) {
+    const exec = { agent, callId, name, arguments: harmless, token: Symbol(), ...target }
+    runtime.onPreExecute(exec)
+    const req = { agent, toolName: name, callId, reason: 'escalate sandbox to danger-full-access: npm needs its cache' }
+    assert.equal(await runtime.onApproval(req, async () => 'unavailable'), 'unavailable')
+    runtime.onResult(exec, clean())
+  }
+  assert.equal(reviewer.calls.length, 0)
+  const requests = log.lines.filter(row => row.event === 'request')
+  assert.deepEqual(requests.map(r => r.scope), ['remote', 'remote', 'nested', 'tool'])
+  assert.equal(requests[0].reason, undefined)
+  assert.ok(!log.lines.some(row => row.event === 'result'))
+})
+
+test('parallel sessions can reuse a call id without sharing approvals, results or failures', async () => {
+  const other = { session: { id: 's2' } }
+  const { runtime, log } = autoRuntime({ session: actor => ({ ...DOORMAN, sessionId: actor.session.id ?? 's1' }) })
+  const failed = { agent, callId: 'failed', name: 'pwsh', arguments: { command: harmless.command } }
+  runtime.onPreExecute(failed)
+  runtime.onResult(failed, foreground(1, 'permission denied'))
+  const a = { agent, callId: 'same', token: Symbol(), name: 'pwsh', arguments: deleteDocs }
+  const b = { ...a, agent: other, token: Symbol(), arguments: { ...harmless, justification: deleteDocs.justification } }
+  runtime.onPreExecute(a)
+  runtime.onPreExecute(b)
+  const ask = exec => runtime.onApproval({ agent: exec.agent, toolName: exec.name, callId: exec.callId,
+    reason: 'escalate sandbox to danger-full-access: cleanup' }, async () => 'unavailable')
+  assert.deepEqual(await Promise.all([ask(a), ask(b)]), ['rejected', 'allowed-once'])
+  runtime.onResult({ ...b, token: a.token }, foreground(2, 'stale'))
+  runtime.onResult(b, clean())
+  runtime.onResult(a, foreground(1, 'denied'))
+  const requests = log.lines.filter(row => row.event === 'request')
+  assert.equal(requests[1].previousFailure, undefined)
+  assert.deepEqual(log.lines.filter(row => row.event === 'result').map(row => [row.id, row.exitCode]),
+    [[requests[1].id, 0], [requests[0].id, 1]])
+})
+
+test('ambiguous ids in the same session never authorize either pending call', async () => {
+  const { runtime } = autoRuntime()
+  const exec = { agent, callId: 'duplicate', name: 'pwsh', arguments: harmless, token: Symbol() }
+  const second = { ...exec, token: Symbol() }
+  runtime.onPreExecute(exec)
+  runtime.onPreExecute(second)
+  const ask = () => runtime.onApproval({ agent, toolName: exec.name, callId: exec.callId,
+    reason: 'escalate sandbox to danger-full-access: npm needs its cache' }, async () => 'unavailable')
+  assert.equal(await ask(), 'unavailable')
+  runtime.onResult(second, clean())
+  assert.equal(await ask(), 'unavailable')
+  runtime.onResult(exec, clean())
+})
+
+test('auto: a changed session or a finished execution invalidates a pending allow', async () => {
+  for (const change of [{ preset: 'workspace-write' }, { sandboxMode: 'read-only' },
+    { cwd: 'D:\\worktree', workspaceRoot: 'D:\\worktree' }, { extraWritableRoots: ['D:\\extra'] }, null]) {
+    let live = DOORMAN
+    const reviewer = deferredReviewer()
+    const { runtime, log } = autoRuntime({ session: () => live, reviewImpl: reviewer.impl })
+    const pending = decideAuto(runtime, { args: harmless })
+    if (change === null) runtime.onResult({ agent, callId: 'c1' }, clean())
+    else live = { ...DOORMAN, ...change }
+    reviewer.release()
+    assert.deepEqual(await pending, { outcome: 'rejected', asked: false })
+    assert.equal(log.lines.find(row => row.event === 'outcome').because, 'context-changed')
+  }
+})
+
+test('auto: disabling the reviewer while it runs invalidates its allow', async () => {
+  const reviewer = deferredReviewer()
+  let settings = { mode: 'auto', autoModeConfirmedForVersion: '0.2.0-rc.2', maxCallsPerHour: 10 }
+  const { runtime, log } = autoRuntime({ getSettings: () => settings, reviewImpl: reviewer.impl })
+  const pending = decideAuto(runtime, { args: harmless })
+  settings = { ...settings, maxCallsPerHour: 0 }
+  reviewer.release()
+  assert.deepEqual(await pending, { outcome: 'rejected', asked: false })
+  assert.equal(log.lines.find(row => row.event === 'outcome').because, 'context-changed')
+})
+
+test('a zero model budget skips script payloads and hands the prompt to the user', async () => {
+  const settings = { ...readSettings({}).settings, mode: 'auto', autoModeConfirmedForVersion: '0.2.0-rc.2', maxCallsPerHour: 0 }
+  const reviewer = countingReviewer()
+  let reads = 0
+  const { runtime, log } = autoRuntime({ getSettings: () => settings, reviewImpl: reviewer.impl, readText: () => { reads++; return 'ok' } })
+  const args = { ...harmless, command: '& .\\scripts\\build.ps1' }
+  assert.deepEqual(await decideAuto(runtime, { args, answer: 'rejected' }), { outcome: 'rejected', asked: true })
+  assert.equal(reads, 0)
+  assert.equal(reviewer.calls.length, 0)
+  assert.equal(log.lines[0].layer, 'model-disabled')
+  assert.equal(log.lines[0].sentToModel, undefined)
+})
+
 test('auto: out-of-scope requests, a contaminated workspace and mode off are never decided by the plugin', async () => {
   const { runtime, log } = autoRuntime()
   const outcome = await runtime.onApproval({ agent, toolName: 'plugin_manager', callId: 'p1', reason: 'escalate sandbox to danger-full-access: x' }, async () => 'rejected')
@@ -701,13 +800,13 @@ test('auto: the shadow allowlist never decides — a hit is still judged by the 
   let answer = verdict('allow', 'low')
   const { runtime, log } = withAllowlist({ mode: 'auto', confirmed: '0.2.0-rc.2', autoAvailable: true, session: DOORMAN, reviewImpl: async () => answer })
   assert.equal((await decideAuto(runtime, { callId: 'h1', args: harmless })).outcome, 'allowed-once')
-  runtime.onResult({ callId: 'h1' }, clean())
+  runtime.onResult({ agent, callId: 'h1' }, clean())
   assert.equal(log.lines.filter(l => l.event === 'allowlist-would-add').length, 1)
   // The same command again: the list would allow it, but the model now asks, so the user decides.
   answer = verdict('ask_user', 'medium')
   assert.deepEqual(await decideAuto(runtime, { callId: 'h2', args: harmless, answer: 'rejected' }), { outcome: 'rejected', asked: true })
   assert.equal(log.lines.filter(l => l.event === 'request')[1].allowlist.lookup, 'hit')
-  runtime.onResult({ callId: 'h2' }, rejected)
+  runtime.onResult({ agent, callId: 'h2' }, rejected)
   assert.equal(log.lines.filter(l => l.event === 'allowlist-would-remove').length, 1)
   // Now blocked: it asks without the model, even though the model would allow.
   answer = verdict('allow', 'low')

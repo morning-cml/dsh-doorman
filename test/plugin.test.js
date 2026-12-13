@@ -4,8 +4,9 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { createLog } from '../lib/log.js'
-import { installedPluginSkillDirs } from '../lib/dsh-env.js'
+import { VERIFIED_DSH_VERSIONS, detectDshVersion, installedPluginSkillDirs } from '../lib/dsh-env.js'
 import { buildConfigSchema, readSettings } from '../lib/settings.js'
 import { readState, recordVersion } from '../lib/state.js'
 
@@ -59,7 +60,7 @@ test('the plugin sits before the approval prompt and records a full round trip',
   await ctx.waterfall('tools/pre-execute', { callId: 'k1', name: 'pwsh', arguments: args, agent }, async () => ({ kind: 'allow' }))
   const outcome = await ctx.waterfall('approval/request', { agent, toolName: 'pwsh', callId: 'k1', reason: 'escalate sandbox to danger-full-access: cache' }, async () => 'unavailable')
   assert.equal(outcome, 'allowed-once')
-  ctx.emit('tools/result', { callId: 'k1', name: 'pwsh' }, { isError: false, content: [], value: { kind: 'foreground', exitCode: 0, timedOut: false, aborted: false, signal: null, stdout: { text: 'ok' }, stderr: { text: '' } } })
+  ctx.emit('tools/result', { agent, callId: 'k1', name: 'pwsh' }, { isError: false, content: [], value: { kind: 'foreground', exitCode: 0, timedOut: false, aborted: false, signal: null, stdout: { text: 'ok' }, stderr: { text: '' } } })
   await settle()
 
   const lines = readLog()
@@ -111,6 +112,9 @@ test('auto mode\'s session facts: the permission preset, and whether a person st
   // Outside dsh the running version cannot be read, so auto mode stays observe and says why.
   assert.deepEqual([scheduled.configuredMode, scheduled.mode], ['auto', 'observe'])
   assert.match(scheduled.modeNote, /还没对照/)
+  events.push({ type: 'user/message', data: { source: { kind: 'retry', rpcId: 'retry-1' } } })
+  assert.equal((await ask('t-retry')).unattended, undefined)
+  events.pop()
   // A person writing in the same turn means someone is watching.
   events.push({ type: 'user/message', data: { source: { kind: 'user', rpcId: 'rpc-2' } } })
   const watched = await ask('t2')
@@ -118,6 +122,40 @@ test('auto mode\'s session facts: the permission preset, and whether a person st
   // A session log that cannot be read counts as watched too.
   session.eventAt = () => { throw new Error('gone') }
   assert.equal((await ask('t3')).unattended, undefined)
+})
+
+test('dsh 0.3.0-rc.1 is detected from app-boot and explicitly admitted', () => {
+  const boot = path.join(home, 'app-boot')
+  fs.mkdirSync(path.join(boot, 'lib'), { recursive: true })
+  fs.writeFileSync(path.join(boot, 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh-app-boot', version: '0.3.0-rc.1' }))
+  const detected = detectDshVersion(specifier => {
+    assert.equal(specifier, '@deepseek-ai/dsh-app-boot')
+    return pathToFileURL(path.join(boot, 'lib', 'index.js')).href
+  })
+  assert.equal(detected, '0.3.0-rc.1')
+  assert.deepEqual(VERIFIED_DSH_VERSIONS.filter(version => version.startsWith('0.3.')), [detected])
+  const manifest = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
+  assert.ok(manifest.engines.dsh.split(' || ').includes(detected))
+})
+
+test('the live policy root takes precedence over a stale session header after a worktree switch', async () => {
+  const session = { id: 'worktree', header: { cwd: home } }
+  const ctx = fakeContext({ sandboxPolicy: { resolve: () => ({ mode: 'workspace-write', workspaceRoot: workspace }) } })
+  apply(ctx, { maxCallsPerHour: 0 })
+  const agent = { session }
+  const args = { command: 'npm install', sandbox_permissions: 'danger-full-access', justification: 'cache' }
+  await ctx.waterfall('tools/pre-execute', { callId: 'wt', name: 'pwsh', arguments: args, agent }, async () => ({ kind: 'allow' }))
+  await ctx.waterfall('approval/request', { agent, toolName: 'pwsh', callId: 'wt', reason: 'escalate sandbox to danger-full-access: cache' }, async () => 'rejected')
+  const request = readLog().find(row => row.event === 'request' && row.callId === 'wt')
+  assert.equal(request.sessionId, session.id)
+  assert.equal(request.cwd, workspace)
+  assert.equal(request.facts.workdir, workspace)
+})
+
+test('off mode installs no event or credential listeners', () => {
+  const ctx = fakeContext({})
+  apply(ctx, { mode: 'off' })
+  assert.deepEqual(Object.keys(ctx.hooks), [])
 })
 
 test('without dsh services the plugin forwards everything unchanged', async () => {

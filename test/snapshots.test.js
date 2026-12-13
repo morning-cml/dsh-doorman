@@ -221,7 +221,7 @@ test('auto: an allowed command\'s outside directories are listed before it runs 
   assert.equal(record.files[0].content, 'old')
   // The command runs (here: by hand), then its result arrives.
   fs.rmSync(old)
-  runtime.onResult({ callId: 'r1' }, { isError: false, content: [], value: { kind: 'foreground', exitCode: 0, timedOut: false, aborted: false, signal: null, stdout: { text: '' }, stderr: { text: '' } } })
+  runtime.onResult({ agent, callId: 'r1' }, { isError: false, content: [], value: { kind: 'foreground', exitCode: 0, timedOut: false, aborted: false, signal: null, stdout: { text: '' }, stderr: { text: '' } } })
   const result = lines.find(l => l.event === 'result')
   assert.deepEqual([result.outsideChanges.deleted, result.outsideChanges.added, result.outsideChanges.partial], [1, 0, false])
   assert.deepEqual(result.outsideChanges.deletedSample, [old])
