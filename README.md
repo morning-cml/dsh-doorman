@@ -1,6 +1,6 @@
 # dsh-doorman
 
-> **Development preview (0.4.2).** / **开发预览版（0.4.2）。**
+> **Development preview 0.4.3** / **开发预览版 0.4.3**
 
 An unofficial, community-built plugin for [DeepSeek Harness (dsh)](https://github.com/deepseek-ai/deepseek-harness)
 that triages sandbox-escalation approval prompts: hard rules, an exact allowlist, and a second-model review,
@@ -16,23 +16,32 @@ is rejected, a model allow is allowed once (after a snapshot of the outside file
 goes to the user — except in a turn nobody is watching (a scheduled reminder), where it is rejected instead of left waiting.
 The allowlist only shadows: entries are fingerprinted (exact command, place and the hashes of the files it depends on) and
 what would be added, hit or blocked is logged, but it never allows anything and `allowlist.json` is never written.
-It loads on dsh 0.2.x (`engines.dsh`: `>=0.2.0-rc.2 <0.3.0-0`) and was checked against the dsh 0.2.0-rc.2,
-0.2.1-rc.1 … rc.5 and 0.2.2-rc.1 … rc.2 sources. On 0.2.2 the `apply_patch` file tool is not
-judged: its escalations reach the user unchanged.
+
+## dsh 0.3.0-rc.1
+
+This preview supports [dsh 0.3.0-rc.1](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.3.0-rc.1).
+It reviews direct local `pwsh`, `bash`, `write` and `edit` escalations. Remote calls, nested calls and
+`apply_patch` go straight to dsh's native approval channel. The existing 0.2.x compatibility range is unchanged.
+
+升级后默认只观察。需要自动审批时，请在配置中确认当前版本号，并为目标会话选择 `doorman` 预设。
+插件按会话分别记录审批和执行结果。模型复核期间如果工作目录、可写范围、权限或复核设置发生变化，
+本次自动放行会失效，日志中会记录 `context-changed`。远程调用、嵌套调用和 `apply_patch` 由 dsh 原生审批处理。
 
 ## Install the preview from GitHub / 从 GitHub 安装预览版
 
 In DSH Desktop, open **Plugins → Add plugin** and enter this GitHub spec.
-在 DSH 桌面端打开 **插件 → 添加插件**，填入以下地址。地址固定到已有的 0.4.2 提交。
+在 DSH 桌面端打开 **插件 → 添加插件**，填入以下固定到 0.4.3 的地址。
 
 ```text
-github:morning-cml/dsh-doorman#d7391812b1a0f74b7df47ba793487bd4671e5291
+github:morning-cml/dsh-doorman#21031858015a1f1ea9f27e709d262fea60385004
 ```
 
 The preview defaults to `observe`. See the [release plan](docs/refactor-plan.zh.md#4--版本验收与发布)
 for the new approval card and Qwen4 review. 预览版默认只观察，正式版本按发布计划验收。
 
-Turning auto mode on (both edits go in the profile's `cordis.patch.yml`, which the agent cannot change; restart dsh after):
+## Enable auto mode / 开启自动审批
+
+Edit the profile's `cordis.patch.yml` and restart dsh. The example below targets 0.3.0-rc.1.
 
 ```yaml
 - id: permission
@@ -58,7 +67,7 @@ Turning auto mode on (both edits go in the profile's `cordis.patch.yml`, which t
   name: dsh-doorman
   config:
     mode: auto
-    autoModeConfirmedForVersion: 0.2.2-rc.2   # the running dsh version
+    autoModeConfirmedForVersion: 0.3.0-rc.1   # must match the running dsh version exactly
 ```
 
 With `defaultPreset: doorman` (the same as choosing “门卫自动审批” under dsh Settings → General → Permission) every new
