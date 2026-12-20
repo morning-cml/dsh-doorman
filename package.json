@@ -1,6 +1,6 @@
 {
   "name": "dsh-doorman",
-  "version": "0.5.0-rc.2",
+  "version": "0.5.0-rc.3",
   "description": "Unofficial DeepSeek Harness plugin for sandbox escalations with evidence-based approval cards and a second-model review. Observe-only by default.",
   "type": "module",
   "main": "index.js",

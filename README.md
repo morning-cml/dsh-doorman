@@ -1,6 +1,6 @@
 # dsh-doorman
 
-> **Approval card preview 0.5.0-rc.2** / **审批卡候选版 0.5.0-rc.2**
+> **Permission status preview 0.5.0-rc.3** / **权限状态预览版 0.5.0-rc.3**
 
 An unofficial plugin for [DeepSeek Harness (dsh)](https://github.com/deepseek-ai/deepseek-harness)
 that reviews sandbox escalation requests and shows the target and effect before you approve.
@@ -28,24 +28,40 @@ Computer Use and `apply_patch` go to dsh's native approval channel. The 0.2.x co
 - 证据不足的受管申请会退回 Agent，定时任务和子代理的受管申请会被拒绝。这两种情况都跳过模型复核。
 - 默认复核模型为 `qwen4-max`，关闭思考并使用严格 JSON Schema。模型不能授权执行，放行清单也只做观察记录。
 
-## Install the preview from GitHub / 从 GitHub 安装预览版
+## Permission status / 门卫状态
 
-In DSH Desktop, open **Plugins → Add plugin** and enter this GitHub spec.
-在 DSH 桌面端打开 **插件 → 添加插件**，填入以下地址安装审批卡候选版。
+The session menu, `/permission` picker and default permission setting share the same `doorman` entry.
+Its label shows the mode available when you select it. Existing sessions keep their own permission choices.
 
-```text
-github:morning-cml/dsh-doorman#746def399db39b4b8279a78474bf4cdfd1167716
-```
+在会话权限菜单、`/permission` 列表和默认权限设置中，门卫始终只有一个选项。颜色和文字说明选中后生效的模式。
+
+| 显示 | 含义 |
+| --- | --- |
+| 🟢 门卫自动审批 | 门卫已接管受支持的提权请求。默认审批卡流程仍需你批准这一次。 |
+| 🟡 门卫仅观察 | 插件已加载，配置为观察模式或版本尚未确认。门卫记录审查结果，dsh 保留原生审批。 |
+| 🔴 门卫未运行 | 插件关闭、加载失败或被 dsh 跳过。保留工作区沙箱和原生审批。 |
+
+When upgrading, copy only the red fallback `name` and `description` below into `permission.config.presets.doorman`.
+Keep your existing permissions and default preset. The plugin updates the label in memory while it runs.
+
+升级已有配置时，请把下方示例中的红色名称和说明写入 `permission.config.presets.doorman`，保留原有权限与默认选择。
+插件运行时只临时更新显示文字。即使插件没有加载，dsh 也能显示红色。鼠标悬停在已选中的门卫名称上可查看说明。
+
+## GitHub install / 从 GitHub 安装
+
+In DSH Desktop, open **Plugins → Add plugin** and paste the install address from the [current README](https://github.com/morning-cml/dsh-doorman#readme).
+在 DSH 桌面端打开 **插件 → 添加插件**，填入[仓库首页](https://github.com/morning-cml/dsh-doorman#readme)中的安装地址。
 
 After upgrading, check that the plugin is enabled. If you use approval cards, set
 `autoModeConfirmedForVersion` to your exact dsh version and restart dsh. An older confirmation keeps the plugin in observe mode.
 升级后请确认门卫已启用。使用审批卡时，请将下方版本号改为本机实际的 dsh 版本并重启。确认版本不匹配时，门卫只观察。
 
-The previous preview requires dsh 0.3.0-rc.1 or a compatible 0.2.x build.
-仅在使用 dsh 0.3.0-rc.1 或兼容的 0.2.x 版本时，可用以下地址回退到门卫 0.5.0-rc.1。
+To roll back to **0.5.0-rc.2**, use the address below and restore the previous preset name and description.
+That version always displays the configured label.
+如需回退到 **0.5.0-rc.2**，请使用以下地址并恢复原先的预设名称和说明。旧版始终显示配置中的文字。
 
 ```text
-github:morning-cml/dsh-doorman#5b88922a87da2c0b2918cf466d7dfb1c0a96e10f
+github:morning-cml/dsh-doorman#746def399db39b4b8279a78474bf4cdfd1167716
 ```
 
 ## Enable approval cards / 开启审批卡
@@ -69,8 +85,8 @@ Edit the profile's `cordis.patch.yml` and restart dsh. The example below targets
       doorman:
         sandbox: workspace-write
         approval: ask
-        name: 门卫自动审批
-        description: 保持工作区沙箱，核实提权目标和影响后由你一次性批准。
+        name: 🔴 门卫未运行
+        description: 门卫未接管。当前使用工作区沙箱和 dsh 原生审批。
     defaultPreset: doorman   # optional: new sessions start in doorman (keep it together with the preset above)
 - id: dsh-doorman
   name: dsh-doorman
@@ -80,7 +96,7 @@ Edit the profile's `cordis.patch.yml` and restart dsh. The example below targets
     autoModeConfirmedForVersion: 0.3.0-rc.4   # must match the running dsh version exactly
 ```
 
-With `defaultPreset: doorman` (the same as choosing “门卫自动审批” under dsh Settings → General → Permission) every new
+With `defaultPreset: doorman` (the same as choosing the Doorman entry under dsh Settings → General → Permission) every new
 session starts in that preset; to approve by hand in one session, switch that session to `workspace-write`. Existing
 sessions keep the preset recorded in their own history — switch each of them once in its permission menu (or type
 `/permission doorman`). dsh only applies the default when a session is created, and the plugin does not rewrite

@@ -17,6 +17,7 @@ import { fileURLToPath } from 'node:url'
 import { EVIDENCE_DSH_VERSIONS, VERIFIED_DSH_VERSIONS, detectDshVersion, findDshHome, installFacts, installedPluginSkillDirs, realProbe } from './lib/dsh-env.js'
 import { createHost } from './lib/host.js'
 import { createLog } from './lib/log.js'
+import { showPresetStatus } from './lib/preset-status.js'
 import { createRuntime } from './lib/runtime.js'
 import { AUTO_PRESET, buildConfigSchema, readSettings } from './lib/settings.js'
 import { readState, recordVersion, writeState } from './lib/state.js'
@@ -372,6 +373,7 @@ export function apply(ctx, config) {
     })
     const last = readState(stateFile).lastSelfTest
     if (last?.fingerprint !== fingerprint() || last?.status !== 'ok') schedule('startup')
+    showPresetStatus(ctx, current, settings.approvalFlow, log)
   } catch (error) {
     // Loading failed: stay out of the way. Approvals keep going to the user unchanged.
     log.write('error', { where: 'startup', message: error instanceof Error ? error.message : String(error) })

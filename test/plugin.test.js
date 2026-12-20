@@ -20,9 +20,15 @@ after(() => fs.rmSync(home, { recursive: true, force: true }))
 /** Minimal stand-in for the Cordis event bus (same ordering rules as cordis). */
 function fakeContext(services) {
   const hooks = {}
+  const disposers = []
   return {
     hooks,
     get: name => services[name],
+    inject(names, activate) {
+      if (names.every(name => services[name] !== undefined)) activate(this)
+    },
+    effect(start) { disposers.push(start()) },
+    dispose() { for (const stop of disposers.splice(0).reverse()) stop() },
     on(name, listener, options) {
       const list = hooks[name] ??= []
       if ((typeof options === 'object' ? options?.prepend : options) === true) list.unshift(listener)
@@ -39,6 +45,22 @@ function fakeContext(services) {
       for (const cb of hooks[name] ?? []) cb(...args)
     },
   }
+}
+
+function permissionMenu() {
+  const preset = { sandbox: 'workspace-write', approval: 'ask', name: '🔴 门卫未运行', description: '由 dsh 原生审批。' }
+  const permissionPresets = {
+    current: () => 'doorman',
+    names: ['workspace-write', 'doorman'],
+    resolve: key => {
+      assert.equal(key, 'doorman')
+      return preset
+    },
+  }
+  const ctx = fakeContext({ permissionPresets, sandboxPolicy: { resolve: () => ({ mode: 'workspace-write', workspaceRoot: workspace }) } })
+  const changes = []
+  ctx.on('permission-presets/catalog-changed', () => changes.push(preset.name))
+  return { ctx, preset, changes }
 }
 
 const dataDir = path.join(home, '.dsh', 'dsh-doorman')
@@ -163,8 +185,14 @@ test('an installed plugin needs exact confirmation on upgrade and never trusts a
     ['0.3.0-rc.5', '0.3.0-rc.5', 'observe'],
   ]) {
     fs.writeFileSync(path.join(boot, 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh-app-boot', version, main: 'index.js' }))
-    const ctx = fakeContext({})
+    const { ctx, preset, changes } = permissionMenu()
+    const fallback = { ...preset }
     installed.apply(ctx, { mode: 'auto', autoModeConfirmedForVersion: confirmed, maxCallsPerHour: 0 })
+    const expected = mode === 'auto' ? '🟢 门卫自动审批' : '🟡 门卫仅观察'
+    assert.deepEqual(changes, [expected])
+    assert.equal(preset.name, expected)
+    assert.match(preset.description, mode === 'auto' ? /仍需你批准/ : /原生审批/)
+    assert.deepEqual([preset.sandbox, preset.approval], ['workspace-write', 'ask'])
     const logs = path.join(root, 'dsh-doorman', 'logs')
     const events = fs.readdirSync(logs).flatMap(file => fs.readFileSync(path.join(logs, file), 'utf8').trim().split('\n').map(JSON.parse))
     const startup = events.at(-1)
@@ -172,7 +200,65 @@ test('an installed plugin needs exact confirmation on upgrade and never trusts a
     if (events.length > 1) {
       const changed = events.at(-2)
       assert.deepEqual([changed.event, changed.mode, changed.note], ['dsh-version-changed', mode, startup.modeNote])
+      if (mode === 'observe') assert.ok(preset.description.includes(startup.modeNote))
     }
+    ctx.dispose()
+    assert.deepEqual(preset, fallback)
+    assert.deepEqual(changes, [expected, fallback.name])
+  }
+})
+
+test('the menu defaults to red, shows explicit observe and restores red on disable', () => {
+  const { ctx, preset, changes } = permissionMenu()
+  const fallback = { ...preset }
+  apply(ctx, { mode: 'off' })
+  assert.deepEqual(preset, fallback)
+  assert.deepEqual(changes, [])
+  apply(ctx, { mode: 'observe' })
+  assert.equal(preset.name, '🟡 门卫仅观察')
+  assert.match(preset.description, /只记录/)
+  ctx.dispose()
+  assert.deepEqual(preset, fallback)
+  assert.deepEqual(changes, ['🟡 门卫仅观察', '🔴 门卫未运行'])
+})
+
+test('status never changes an incompatible preset or a label replaced by someone else', () => {
+  const other = permissionMenu()
+  other.preset.sandbox = 'read-only'
+  apply(other.ctx, {})
+  assert.deepEqual(other.changes, [])
+  other.ctx.dispose()
+  const { ctx, preset } = permissionMenu()
+  apply(ctx, {})
+  preset.name = 'Updated externally'
+  ctx.dispose()
+  assert.equal(preset.name, 'Updated externally')
+})
+
+test('a failed approval hook never advertises a running reviewer', () => {
+  const { ctx, preset, changes } = permissionMenu()
+  const on = ctx.on
+  ctx.on = (name, ...args) => {
+    if (name === 'approval/request') throw new Error('unavailable')
+    return on(name, ...args)
+  }
+  apply(ctx, {})
+  assert.equal(preset.name, '🔴 门卫未运行')
+  assert.deepEqual(changes, [])
+})
+
+test('a read-only label or a broken catalog subscriber cannot break the approval hook', async () => {
+  for (const frozen of [true, false]) {
+    const { ctx, preset } = permissionMenu()
+    if (frozen) Object.freeze(preset)
+    else ctx.on('permission-presets/catalog-changed', () => { throw new Error('client disconnected') })
+    apply(ctx, {})
+    assert.equal(preset.name, frozen ? '🔴 门卫未运行' : '🟡 门卫仅观察')
+    assert.equal(ctx.hooks['approval/request'].length, 1)
+    const result = await ctx.waterfall('approval/request', { toolName: 'computer-use' }, async () => 'rejected')
+    assert.equal(result, 'rejected')
+    ctx.dispose()
+    assert.equal(preset.name, '🔴 门卫未运行')
   }
 })
 
