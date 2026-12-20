@@ -49,8 +49,12 @@ Keep your existing permissions and default preset. The plugin updates the label 
 
 ## GitHub install / 从 GitHub 安装
 
-In DSH Desktop, open **Plugins → Add plugin** and paste the install address from the [current README](https://github.com/morning-cml/dsh-doorman#readme).
-在 DSH 桌面端打开 **插件 → 添加插件**，填入[仓库首页](https://github.com/morning-cml/dsh-doorman#readme)中的安装地址。
+In DSH Desktop, open **Plugins → Add plugin** and paste this address to install **0.5.0-rc.3**.
+在 DSH 桌面端打开 **插件 → 添加插件**，填入以下地址安装支持三态显示的 **0.5.0-rc.3**。
+
+```text
+github:morning-cml/dsh-doorman#914f17d308c0cb69206adbf4ec488f25507ae21d
+```
 
 After upgrading, check that the plugin is enabled. If you use approval cards, set
 `autoModeConfirmedForVersion` to your exact dsh version and restart dsh. An older confirmation keeps the plugin in observe mode.
