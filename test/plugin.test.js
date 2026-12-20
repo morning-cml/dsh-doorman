@@ -6,7 +6,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { createLog } from '../lib/log.js'
-import { VERIFIED_DSH_VERSIONS, detectDshVersion, installedPluginSkillDirs } from '../lib/dsh-env.js'
+import { EVIDENCE_DSH_VERSIONS, VERIFIED_DSH_VERSIONS, detectDshVersion, installedPluginSkillDirs } from '../lib/dsh-env.js'
 import { buildConfigSchema, readSettings } from '../lib/settings.js'
 import { readState, recordVersion } from '../lib/state.js'
 
@@ -124,18 +124,56 @@ test('auto mode\'s session facts: the permission preset, and whether a person st
   assert.equal((await ask('t3')).unattended, undefined)
 })
 
-test('dsh 0.3.0-rc.1 is detected from app-boot and explicitly admitted', () => {
+test('app-boot, the install manifest and both runtime gates agree on the checked 0.3 releases', () => {
   const boot = path.join(home, 'app-boot')
   fs.mkdirSync(path.join(boot, 'lib'), { recursive: true })
-  fs.writeFileSync(path.join(boot, 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh-app-boot', version: '0.3.0-rc.1' }))
-  const detected = detectDshVersion(specifier => {
-    assert.equal(specifier, '@deepseek-ai/dsh-app-boot')
-    return pathToFileURL(path.join(boot, 'lib', 'index.js')).href
-  })
-  assert.equal(detected, '0.3.0-rc.1')
-  assert.deepEqual(VERIFIED_DSH_VERSIONS.filter(version => version.startsWith('0.3.')), [detected])
+  const checked = ['0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.3', '0.3.0-rc.4']
+  for (const version of checked) {
+    fs.writeFileSync(path.join(boot, 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh-app-boot', version }))
+    const detected = detectDshVersion(specifier => {
+      assert.equal(specifier, '@deepseek-ai/dsh-app-boot')
+      return pathToFileURL(path.join(boot, 'lib', 'index.js')).href
+    })
+    assert.equal(detected, version)
+  }
+  for (const versions of [VERIFIED_DSH_VERSIONS, EVIDENCE_DSH_VERSIONS]) {
+    assert.deepEqual(versions.filter(version => version.startsWith('0.3.')), checked)
+  }
+  assert.deepEqual(EVIDENCE_DSH_VERSIONS.filter(v => v.startsWith('0.2.')), ['0.2.2-rc.2'])
   const manifest = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
-  assert.ok(manifest.engines.dsh.split(' || ').includes(detected))
+  assert.deepEqual(manifest.engines.dsh.split(' || '), ['>=0.2.0-rc.2 <0.3.0-0', ...checked])
+})
+
+test('an installed plugin needs exact confirmation on upgrade and never trusts a future version', async () => {
+  const root = path.join(home, 'upgrade')
+  const modules = path.join(root, 'profiles', 'desktop', 'node_modules')
+  const plugin = path.join(modules, 'dsh-doorman')
+  const boot = path.join(modules, '@deepseek-ai', 'dsh-app-boot')
+  fs.mkdirSync(boot, { recursive: true })
+  fs.writeFileSync(path.join(boot, 'index.js'), '')
+  for (const file of ['package.json', 'index.js', 'lib']) {
+    fs.cpSync(new URL('../' + file, import.meta.url), path.join(plugin, file), { recursive: true })
+  }
+  const installed = await import(pathToFileURL(path.join(plugin, 'index.js')).href)
+  for (const [version, confirmed, mode] of [
+    ['0.3.0-rc.1', '0.3.0-rc.1', 'auto'],
+    ['0.3.0-rc.2', '0.3.0-rc.1', 'observe'],
+    ['0.3.0-rc.3', '0.3.0-rc.3', 'auto'],
+    ['0.3.0-rc.4', '0.3.0-rc.4', 'auto'],
+    ['0.3.0-rc.5', '0.3.0-rc.5', 'observe'],
+  ]) {
+    fs.writeFileSync(path.join(boot, 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh-app-boot', version, main: 'index.js' }))
+    const ctx = fakeContext({})
+    installed.apply(ctx, { mode: 'auto', autoModeConfirmedForVersion: confirmed, maxCallsPerHour: 0 })
+    const logs = path.join(root, 'dsh-doorman', 'logs')
+    const events = fs.readdirSync(logs).flatMap(file => fs.readFileSync(path.join(logs, file), 'utf8').trim().split('\n').map(JSON.parse))
+    const startup = events.at(-1)
+    assert.deepEqual([startup.event, startup.dshVersion, startup.mode], ['startup', version, mode])
+    if (events.length > 1) {
+      const changed = events.at(-2)
+      assert.deepEqual([changed.event, changed.mode, changed.note], ['dsh-version-changed', mode, startup.modeNote])
+    }
+  }
 })
 
 test('the live policy root takes precedence over a stale session header after a worktree switch', async () => {

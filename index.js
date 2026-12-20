@@ -14,7 +14,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { VERIFIED_DSH_VERSIONS, detectDshVersion, findDshHome, installFacts, installedPluginSkillDirs, realProbe } from './lib/dsh-env.js'
+import { EVIDENCE_DSH_VERSIONS, VERIFIED_DSH_VERSIONS, detectDshVersion, findDshHome, installFacts, installedPluginSkillDirs, realProbe } from './lib/dsh-env.js'
 import { createHost } from './lib/host.js'
 import { createLog } from './lib/log.js'
 import { createRuntime } from './lib/runtime.js'
@@ -233,14 +233,6 @@ export function apply(ctx, config) {
     const dshVersion = detectDshVersion(specifier => import.meta.resolve(specifier))
     const dshVersionVerified = dshVersion !== null && VERIFIED_DSH_VERSIONS.includes(dshVersion)
     const version = recordVersion(stateFile, dshVersion)
-    if (version.changed) {
-      log.write('dsh-version-changed', {
-        from: version.previous,
-        to: version.current,
-        verifiedByPlugin: dshVersionVerified,
-        note: `!!! dsh 版本变了${dshVersionVerified ? '（插件已对照这个版本的源码核实过）' : '，插件还没对照这个版本的源码核实过'}。自动模式会退回只观察，直到确认新版本（把插件设置里的 autoModeConfirmedForVersion 改成新版本号）。`,
-      })
-    }
 
     const host = createHost({
       platform: process.platform,
@@ -273,7 +265,7 @@ export function apply(ctx, config) {
       getKey,
       readText,
       readEvidenceText: file => readText(file, true),
-      evidenceAvailable: dshVersion === '0.2.2-rc.2' || dshVersion === '0.3.0-rc.1',
+      evidenceAvailable: EVIDENCE_DSH_VERSIONS.includes(dshVersion),
       notifyRetry,
       osLabel: osLabel(),
       allowlist,
@@ -290,6 +282,15 @@ export function apply(ctx, config) {
     }
     const current = runtime.mode()
     const settings = getSettings()
+    if (version.changed) {
+      log.write('dsh-version-changed', {
+        from: version.previous,
+        to: version.current,
+        verifiedByPlugin: dshVersionVerified,
+        mode: current.effective,
+        ...(current.note ? { note: current.note } : {}),
+      })
+    }
     log.write('startup', {
       pluginVersion,
       dshVersion,

@@ -109,7 +109,7 @@ for (const r of lines.filter(l => l.event === 'request' && l.scope === 'ok' && l
   const g = byId.get(r.id) ?? {}
   const shell = r.tool === 'pwsh' || r.tool === 'bash'
   const args = shell
-    ? { command: r.command, ...(r.workdirArg !== undefined ? { workdir: r.workdirArg } : {}), sandbox_permissions: 'danger-full-access', justification: r.justification }
+    ? { command: r.command, description: r.description, workdir: r.workdirArg, sandbox_permissions: 'danger-full-access', justification: r.justification }
     : { file_path: r.filePath, content: r.contentHead ?? '', old_string: r.oldHead, new_string: r.newHead, replace_all: r.replaceAll, sandbox_permissions: 'danger-full-access', justification: r.justification }
   const decision = decide({
     toolName: r.tool,
