@@ -1,6 +1,6 @@
 # dsh-doorman
 
-> **Permission status preview 0.5.0-rc.3** / **权限状态预览版 0.5.0-rc.3**
+> **Doorman preview 0.5.0-rc.4** / **门卫预览版 0.5.0-rc.4**
 
 An unofficial plugin for [DeepSeek Harness (dsh)](https://github.com/deepseek-ai/deepseek-harness)
 that reviews sandbox escalation requests and shows the target and effect before you approve.
@@ -13,18 +13,19 @@ and the `doorman` session preset, the default `evidence` flow requires one-time 
 The reviewer can reject an action or ask the agent to retry. A model allow still requires your approval.
 The allowlist remains in observation mode and grants no permissions.
 
-## dsh 0.3.0-rc.1 – 0.3.0-rc.4
+## dsh 0.3.0-rc.1 – 0.3.0-rc.5
 
-This preview supports dsh 0.3.0-rc.1 through [0.3.0-rc.4](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.3.0-rc.4).
-It reviews direct local `pwsh`, `bash`, `write` and `edit` escalations. On rc.4, Bash may omit
-`description`. The escalation still needs a matching `justification`. Remote calls, nested calls,
+This preview supports dsh 0.3.0-rc.1 through [0.3.0-rc.5](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.3.0-rc.5).
+It reviews direct local `pwsh`, `bash`, `write` and `edit` escalations. Bash can omit `description` from rc.4
+and PowerShell can omit it from rc.5. The escalation still needs a matching `justification`. Remote calls, nested calls,
 Computer Use and `apply_patch` go to dsh's native approval channel. The 0.2.x compatibility range is unchanged.
 
 默认 `observe` 模式保留 dsh 原有审批提示。要使用审批卡，请按下方示例配置 `mode: auto`、`approvalFlow: evidence` 和当前版本号，并为目标会话选择 `doorman` 预设。
 
 - 审批卡支持能从本地仓库配置核实目标的普通 HTTPS Git 推送，以及原生 `write` 和 `edit`。你可以选择「允许这一次」或「退回 Agent」。
 - 插件按会话隔离审批记录。点击允许后会重新核对目标、参数和会话权限。超过 15 分钟或核对不通过时，本次批准作废。
-- dsh rc.4 的 Bash 省略 `description` 时，门卫照常核对实际命令和提权理由。远程调用、嵌套调用、电脑操作和 `apply_patch` 交给 dsh 原生审批，门卫不记录这些请求的理由。
+- 从 dsh 0.3.0-rc.4 起，Bash 执行时可以省略 `description`。从 rc.5 起，PowerShell 也可以省略。门卫照常核对实际命令和提权理由。
+- 远程调用、嵌套调用、电脑操作和 `apply_patch` 交给 dsh 原生审批，门卫不记录这些请求的理由。
 - 证据不足的受管申请会退回 Agent，定时任务和子代理的受管申请会被拒绝。这两种情况都跳过模型复核。
 - 默认复核模型为 `qwen4-max`，关闭思考并使用严格 JSON Schema。模型不能授权执行，放行清单也只做观察记录。
 
@@ -49,28 +50,27 @@ Keep your existing permissions and default preset. The plugin updates the label 
 
 ## GitHub install / 从 GitHub 安装
 
-In DSH Desktop, open **Plugins → Add plugin** and paste this address to install **0.5.0-rc.3**.
-在 DSH 桌面端打开 **插件 → 添加插件**，填入以下地址安装支持三态显示的 **0.5.0-rc.3**。
+In DSH Desktop, open **Plugins → Add plugin** and paste this address to install **0.5.0-rc.4**.
+在 DSH 桌面端打开 **插件 → 添加插件**，填入以下地址安装支持 dsh 0.3.0-rc.5 的门卫 **0.5.0-rc.4**。
 
 ```text
-github:morning-cml/dsh-doorman#914f17d308c0cb69206adbf4ec488f25507ae21d
+github:morning-cml/dsh-doorman#cc7f0a7d3bdefbaa413ce8695b7c5a2cb118fdd5
 ```
 
 After upgrading, check that the plugin is enabled. If you use approval cards, set
 `autoModeConfirmedForVersion` to your exact dsh version and restart dsh. An older confirmation keeps the plugin in observe mode.
 升级后请确认门卫已启用。使用审批卡时，请将下方版本号改为本机实际的 dsh 版本并重启。确认版本不匹配时，门卫只观察。
 
-To roll back to **0.5.0-rc.2**, use the address below and restore the previous preset name and description.
-That version always displays the configured label.
-如需回退到 **0.5.0-rc.2**，请使用以下地址并恢复原先的预设名称和说明。旧版始终显示配置中的文字。
+To roll back to **0.5.0-rc.3**, use the address below. Its latest supported dsh version is **0.3.0-rc.4**.
+如需回退到门卫 **0.5.0-rc.3**，请使用以下地址。该版本最高支持 dsh **0.3.0-rc.4**。
 
 ```text
-github:morning-cml/dsh-doorman#746def399db39b4b8279a78474bf4cdfd1167716
+github:morning-cml/dsh-doorman#914f17d308c0cb69206adbf4ec488f25507ae21d
 ```
 
 ## Enable approval cards / 开启审批卡
 
-Edit the profile's `cordis.patch.yml` and restart dsh. The example below targets 0.3.0-rc.4.
+Edit the profile's `cordis.patch.yml` and restart dsh. The example below targets 0.3.0-rc.5.
 
 ```yaml
 - id: permission
@@ -97,7 +97,7 @@ Edit the profile's `cordis.patch.yml` and restart dsh. The example below targets
   config:
     mode: auto
     approvalFlow: evidence
-    autoModeConfirmedForVersion: 0.3.0-rc.4   # must match the running dsh version exactly
+    autoModeConfirmedForVersion: 0.3.0-rc.5   # must match the running dsh version exactly
 ```
 
 With `defaultPreset: doorman` (the same as choosing the Doorman entry under dsh Settings → General → Permission) every new
