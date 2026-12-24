@@ -149,7 +149,7 @@ test('auto mode\'s session facts: the permission preset, and whether a person st
 test('app-boot, the install manifest and both runtime gates agree on the checked 0.3 releases', () => {
   const boot = path.join(home, 'app-boot')
   fs.mkdirSync(path.join(boot, 'lib'), { recursive: true })
-  const checked = ['0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.3', '0.3.0-rc.4']
+  const checked = ['0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.3', '0.3.0-rc.4', '0.3.0-rc.5']
   for (const version of checked) {
     fs.writeFileSync(path.join(boot, 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh-app-boot', version }))
     const detected = detectDshVersion(specifier => {
@@ -177,12 +177,16 @@ test('an installed plugin needs exact confirmation on upgrade and never trusts a
     fs.cpSync(new URL('../' + file, import.meta.url), path.join(plugin, file), { recursive: true })
   }
   const installed = await import(pathToFileURL(path.join(plugin, 'index.js')).href)
+  let previousVersion
   for (const [version, confirmed, mode] of [
     ['0.3.0-rc.1', '0.3.0-rc.1', 'auto'],
     ['0.3.0-rc.2', '0.3.0-rc.1', 'observe'],
     ['0.3.0-rc.3', '0.3.0-rc.3', 'auto'],
     ['0.3.0-rc.4', '0.3.0-rc.4', 'auto'],
-    ['0.3.0-rc.5', '0.3.0-rc.5', 'observe'],
+    ['0.3.0-rc.5', '0.3.0-rc.4', 'observe'],
+    ['0.3.0-rc.5', '0.3.0-rc.5', 'auto'],
+    ['0.3.0-rc.6', '0.3.0-rc.6', 'observe'],
+    ['0.4.0-alpha.1', '0.4.0-alpha.1', 'observe'],
   ]) {
     fs.writeFileSync(path.join(boot, 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh-app-boot', version, main: 'index.js' }))
     const { ctx, preset, changes } = permissionMenu()
@@ -197,11 +201,14 @@ test('an installed plugin needs exact confirmation on upgrade and never trusts a
     const events = fs.readdirSync(logs).flatMap(file => fs.readFileSync(path.join(logs, file), 'utf8').trim().split('\n').map(JSON.parse))
     const startup = events.at(-1)
     assert.deepEqual([startup.event, startup.dshVersion, startup.mode], ['startup', version, mode])
-    if (events.length > 1) {
+    if (previousVersion && previousVersion !== version) {
       const changed = events.at(-2)
       assert.deepEqual([changed.event, changed.mode, changed.note], ['dsh-version-changed', mode, startup.modeNote])
       if (mode === 'observe') assert.ok(preset.description.includes(startup.modeNote))
+    } else if (previousVersion === version) {
+      assert.equal(events.at(-2).event, 'startup')
     }
+    previousVersion = version
     ctx.dispose()
     assert.deepEqual(preset, fallback)
     assert.deepEqual(changes, [expected, fallback.name])
